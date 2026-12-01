@@ -64,6 +64,7 @@
             <li><kbd>W A S D</kbd> Move <span><kbd>Mouse</kbd> Look</span></li>
             <li><kbd>Space</kbd> Jump <span><kbd>Shift</kbd> Sprint</span></li>
             <li><kbd>E</kbd> Chop or mine a targeted resource, or collect wood and pebbles</li>
+            <li><kbd>1-4</kbd> Select hotbar items <span><kbd>F</kbd> Toggle flashlight</span></li>
             <li><kbd>Esc</kbd> Pause and release the mouse</li>
             <li>Eat berries and drink at the stream to stay alive.</li>
             <li>Craft a campfire when you have <strong>4 wood</strong> and <strong>3 stones</strong>.</li>
@@ -93,15 +94,26 @@
             <div>Stone <strong id="stone-count">0</strong></div>
             <div>Berries <strong id="berry-count">0</strong></div>
             <div>Water <strong id="water-count">0</strong></div>
+            <div>Flint <strong id="flint-count">0</strong></div>
+            <div>Meat <strong id="meat-count">0</strong></div>
+            <div>Flashlight <strong id="flashlight-count">0</strong></div>
         </div>
         <div class="action-panel">
             <p id="world-status">DAY 1 · CLEAR</p>
             <p id="interaction-hint">Explore the forest and gather supplies.</p>
             <div class="action-buttons">
                 <button id="eat-button" type="button">Eat berries</button>
+                <button id="eat-meat-button" type="button">Eat meat</button>
                 <button id="drink-button" type="button">Drink water</button>
                 <button id="craft-button" type="button">Craft campfire</button>
+                <button id="craft-flashlight-button" type="button">Craft flashlight</button>
             </div>
+        </div>
+        <div id="hotbar" aria-label="Quick access hotbar">
+            <button class="hotbar-slot selected" type="button" data-slot="0"><span class="slot-key">1</span><span class="slot-icon">AXE</span></button>
+            <button class="hotbar-slot" type="button" data-slot="1"><span class="slot-key">2</span><span class="slot-icon">PICK</span></button>
+            <button class="hotbar-slot" type="button" data-slot="2"><span class="slot-key">3</span><span class="slot-icon" id="slot-flashlight">FL</span><span class="slot-qty" id="slot-flashlight-qty"></span></button>
+            <button class="hotbar-slot" type="button" data-slot="3"><span class="slot-key">4</span><span class="slot-icon" id="slot-meat">--</span><span class="slot-qty" id="slot-meat-qty"></span></button>
         </div>
         <div id="crosshair" aria-hidden="true">+</div>
         <div id="toast" role="status" aria-live="polite"></div>
