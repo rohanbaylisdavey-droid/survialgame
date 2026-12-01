@@ -11,12 +11,125 @@ body {
     height: 100vh;
 }
 
-#instructions {
+#start-screen {
     position: absolute;
-    top: 30px;
-    left: 30px;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
     color: white;
     background: rgba(0, 0, 0, 0.6);
-    padding: 20px;
-    border-radius: 10px;
+    padding: 24px 32px;
+    border-radius: 12px;
+    text-align: center;
+    min-width: 260px;
+}
+
+#start-screen h1 {
+    margin: 0 0 16px;
+}
+
+.customization p {
+    margin: 10px 0;
+}
+
+.sprite-preview {
+    --sprite-color: #4f8a4b;
+    position: relative;
+    width: 72px;
+    height: 100px;
+    margin: 0 auto;
+    image-rendering: pixelated;
+}
+
+.sprite-preview span {
+    position: absolute;
+    display: block;
+}
+
+.sprite-head {
+    top: 4px;
+    left: 25px;
+    width: 22px;
+    height: 22px;
+    background: #e0b28c;
+}
+
+.sprite-body {
+    top: 29px;
+    left: 18px;
+    width: 36px;
+    height: 38px;
+    background: var(--sprite-color);
+}
+
+.sprite-arm {
+    top: 31px;
+    width: 12px;
+    height: 34px;
+    background: var(--sprite-color);
+}
+
+.sprite-arm-left {
+    left: 4px;
+}
+
+.sprite-arm-right {
+    right: 4px;
+}
+
+.sprite-leg {
+    top: 69px;
+    width: 14px;
+    height: 27px;
+    background: #343c43;
+}
+
+.sprite-leg-left {
+    left: 19px;
+}
+
+.sprite-leg-right {
+    right: 19px;
+}
+
+.color-options {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin: 12px 0 18px;
+}
+
+.color-option {
+    width: 30px;
+    height: 30px;
+    border: 2px solid white;
+    border-radius: 50%;
+    background: var(--swatch-color);
+    cursor: pointer;
+}
+
+.color-option.selected {
+    outline: 3px solid #f4d35e;
+    outline-offset: 2px;
+}
+
+.color-option:focus-visible,
+#start-button:focus-visible {
+    outline: 3px solid #f4d35e;
+    outline-offset: 3px;
+}
+
+#start-button {
+    padding: 10px 20px;
+    border: 0;
+    border-radius: 6px;
+    background: #f4d35e;
+    color: #17251b;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+#start-hint {
+    margin-bottom: 8px;
 }

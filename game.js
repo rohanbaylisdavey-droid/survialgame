@@ -19,6 +19,41 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
 
+const startScreen = document.querySelector('#start-screen');
+const startButton = document.querySelector('#start-button');
+const spritePreview = document.querySelector('.sprite-preview');
+const colorOptions = document.querySelectorAll('.color-option');
+let gameStarted = false;
+
+colorOptions.forEach(option => {
+    option.style.setProperty('--swatch-color', option.dataset.color);
+    option.addEventListener('click', () => {
+        spritePreview.style.setProperty('--sprite-color', option.dataset.color);
+        colorOptions.forEach(colorOption => {
+            const selected = colorOption === option;
+            colorOption.classList.toggle('selected', selected);
+            colorOption.setAttribute('aria-pressed', String(selected));
+        });
+    });
+});
+
+function startGame() {
+    if (gameStarted) return;
+
+    gameStarted = true;
+    startScreen.hidden = true;
+    document.body.requestPointerLock();
+}
+
+startButton.addEventListener('click', startGame);
+
+document.addEventListener('keydown', event => {
+    if (event.code === 'Space' && !gameStarted && !event.target.closest('button')) {
+        event.preventDefault();
+        startGame();
+    }
+});
+
 // Lighting
 const sunlight = new THREE.DirectionalLight(0xffffff, 2);
 sunlight.position.set(20, 30, 10);
@@ -86,14 +121,18 @@ scene.add(roof);
 // Movement
 const keys = {};
 
-document.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+document.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+});
 document.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
 
 let yaw = 0;
 let pitch = 0;
 
-document.addEventListener('click', () => {
-    document.body.requestPointerLock();
+document.addEventListener('click', event => {
+    if (gameStarted && !event.target.closest('#start-screen')) {
+        document.body.requestPointerLock();
+    }
 });
 
 document.addEventListener('mousemove', e => {
@@ -113,22 +152,22 @@ function animate() {
 
     const speed = 0.12;
 
-    if (keys['w']) {
+    if (gameStarted && keys['w']) {
         camera.position.x -= Math.sin(yaw) * speed;
         camera.position.z -= Math.cos(yaw) * speed;
     }
 
-    if (keys['s']) {
+    if (gameStarted && keys['s']) {
         camera.position.x += Math.sin(yaw) * speed;
         camera.position.z += Math.cos(yaw) * speed;
     }
 
-    if (keys['a']) {
+    if (gameStarted && keys['a']) {
         camera.position.x -= Math.cos(yaw) * speed;
         camera.position.z += Math.sin(yaw) * speed;
     }
 
-    if (keys['d']) {
+    if (gameStarted && keys['d']) {
         camera.position.x += Math.cos(yaw) * speed;
         camera.position.z -= Math.sin(yaw) * speed;
     }

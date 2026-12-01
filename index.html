@@ -11,9 +11,27 @@
 
     <div id="game"></div>
 
-    <div id="instructions">
-        <h1>FOREST SURVIVAL</h1>
-        <p>Click to start exploring</p>
+    <div id="start-screen" role="dialog" aria-labelledby="game-title" aria-describedby="start-hint">
+        <h1 id="game-title">FOREST SURVIVAL</h1>
+        <div class="customization">
+            <div class="sprite-preview" aria-label="Player sprite preview">
+                <span class="sprite-head"></span>
+                <span class="sprite-body"></span>
+                <span class="sprite-arm sprite-arm-left"></span>
+                <span class="sprite-arm sprite-arm-right"></span>
+                <span class="sprite-leg sprite-leg-left"></span>
+                <span class="sprite-leg sprite-leg-right"></span>
+            </div>
+            <p>Choose your sprite color</p>
+            <div class="color-options" role="group" aria-label="Sprite color">
+                <button class="color-option selected" type="button" data-color="#4f8a4b" aria-label="Green" aria-pressed="true"></button>
+                <button class="color-option" type="button" data-color="#4b75a8" aria-label="Blue" aria-pressed="false"></button>
+                <button class="color-option" type="button" data-color="#b44d3e" aria-label="Red" aria-pressed="false"></button>
+                <button class="color-option" type="button" data-color="#8b5ca8" aria-label="Purple" aria-pressed="false"></button>
+            </div>
+        </div>
+        <button id="start-button" type="button">Start exploring</button>
+        <p id="start-hint">Press Space to start</p>
         <p>WASD to move | Mouse to look</p>
     </div>
 
