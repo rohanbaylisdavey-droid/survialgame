@@ -34,6 +34,8 @@ gameRoot.appendChild(renderer.domElement);
 const clock = new THREE.Clock();
 const keys = new Set();
 const pickups = [];
+const interactiveMeshes = [];
+const resourceTargets = [];
 const colliders = [];
 const swayingTrees = [];
 const deer = [];
@@ -53,6 +55,12 @@ let rainGain;
 let windSource;
 let campfire;
 let campfireLight;
+let toolAssembly;
+let swingProgress = 1;
+let lookedAtTarget = null;
+let lookedAtDistance = Infinity;
+const interactionRaycaster = new THREE.Raycaster();
+const screenCenter = new THREE.Vector2(0, 0);
 
 const materials = {
     ground: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }),
@@ -133,15 +141,17 @@ function createTree(x, z, scale = 1) {
     tree.scale.setScalar(scale);
 
     const trunkHeight = 4.3 + Math.random() * 1.5;
+    const trunkMaterial = materials.bark.clone();
     const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.24, 0.48, trunkHeight, 7),
-        materials.bark
+        trunkMaterial
     );
     trunk.position.y = trunkHeight / 2;
     trunk.castShadow = true;
     tree.add(trunk);
 
-    const foliageMaterial = materials.leaves[Math.floor(Math.random() * materials.leaves.length)];
+    const foliageMaterial = materials.leaves[Math.floor(Math.random() * materials.leaves.length)].clone();
+    const meshes = [trunk];
     for (let tier = 0; tier < 2; tier++) {
         const height = 4.2 + tier * 1.6;
         const crown = new THREE.Mesh(
@@ -152,11 +162,37 @@ function createTree(x, z, scale = 1) {
         crown.rotation.y = Math.random() * Math.PI;
         crown.castShadow = true;
         tree.add(crown);
+        meshes.push(crown);
     }
 
     scene.add(tree);
-    colliders.push({ x, z, radius: 0.9 * scale });
-    swayingTrees.push({ tree, phase: Math.random() * Math.PI * 2 });
+    const collider = { x, z, radius: 0.9 * scale, active: true };
+    colliders.push(collider);
+    const target = {
+        kind: 'tree',
+        node: tree,
+        x,
+        z,
+        scale,
+        health: 5,
+        maxHealth: 5,
+        reward: 8 + Math.floor(Math.random() * 5),
+        active: true,
+        fallingTime: null,
+        fallDirection: 1,
+        state: 'standing',
+        collider,
+        stump: null,
+        materials: [trunkMaterial, foliageMaterial],
+        baseColors: [trunkMaterial.color.clone(), foliageMaterial.color.clone()],
+        meshes
+    };
+    meshes.forEach(mesh => {
+        mesh.userData.resourceTarget = target;
+        interactiveMeshes.push(mesh);
+    });
+    resourceTargets.push(target);
+    swayingTrees.push({ tree, phase: Math.random() * Math.PI * 2, target });
 }
 
 function createBush(x, z, scale = 1) {
@@ -164,7 +200,7 @@ function createBush(x, z, scale = 1) {
         new THREE.IcosahedronGeometry(0.9, 1),
         materials.leaves[Math.floor(Math.random() * materials.leaves.length)]
     );
-    bush.position.set(x, 0.65 * scale, z);
+    bush.position.set(x, 0.75 * scale, z);
     bush.scale.set(scale * 1.25, scale * 0.8, scale);
     bush.castShadow = true;
     scene.add(bush);
@@ -172,12 +208,65 @@ function createBush(x, z, scale = 1) {
 
 function createRock(x, z, scale = 1) {
     const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 0), materials.rock);
-    rock.position.set(x, 0.38 * scale, z);
     rock.scale.set(scale * (0.9 + Math.random() * 0.5), scale * (0.7 + Math.random() * 0.5), scale);
-    rock.rotation.set(Math.random(), Math.random() * Math.PI, Math.random());
+    rock.position.set(x, 0.65 * rock.scale.y, z);
+    rock.rotation.y = Math.random() * Math.PI;
     rock.castShadow = true;
     rock.receiveShadow = true;
     scene.add(rock);
+}
+
+function createMineableRock(x, z, size = 'medium') {
+    const group = new THREE.Group();
+    const baseMaterial = materials.rock.clone();
+    const meshes = [];
+
+    for (let i = 0; i < (size === 'large' ? 3 : 2); i++) {
+        const mesh = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(size === 'large' ? 0.82 : 0.68, 1),
+            baseMaterial
+        );
+        const radius = size === 'large' ? 0.82 : 0.68;
+        const verticalScale = 0.78 + Math.random() * 0.28;
+        mesh.position.set(
+            (i - 1) * (size === 'large' ? 0.65 : 0.48),
+            radius * verticalScale + (i === 1 ? 0.2 : 0),
+            i === 1 ? 0.18 : -0.08
+        );
+        mesh.scale.set(1, verticalScale, 0.9 + Math.random() * 0.2);
+        mesh.rotation.y = Math.random() * Math.PI;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        meshes.push(mesh);
+    }
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+    const collider = { x, z, radius: size === 'large' ? 1.45 : 1, active: true };
+    colliders.push(collider);
+
+    const target = {
+        kind: 'rock',
+        size,
+        node: group,
+        x,
+        z,
+        health: size === 'large' ? 9 : 4,
+        maxHealth: size === 'large' ? 9 : 4,
+        reward: size === 'large' ? 15 + Math.floor(Math.random() * 11) : 5,
+        active: true,
+        breakingTime: null,
+        collider,
+        material: baseMaterial,
+        baseColor: baseMaterial.color.clone(),
+        meshes
+    };
+    meshes.forEach(mesh => {
+        mesh.userData.resourceTarget = target;
+        interactiveMeshes.push(mesh);
+    });
+    resourceTargets.push(target);
 }
 
 function createCabin() {
@@ -310,21 +399,71 @@ function createWorld() {
     for (let i = 0; i < 48; i++) {
         createRock((Math.random() - 0.5) * 110, (Math.random() - 0.5) * 110, 0.5 + Math.random() * 0.8);
     }
+
+    for (let i = 0; i < 8; i++) {
+        const point = randomForestPosition();
+        createMineableRock(point.x, point.z, 'medium');
+    }
+    for (let i = 0; i < 5; i++) {
+        const point = randomForestPosition();
+        createMineableRock(point.x, point.z, 'large');
+    }
 }
 
-function createPickup(type, x, z) {
+function randomForestPosition() {
+    for (let attempt = 0; attempt < 120; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 12 + Math.random() * 65;
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        const nearCabin = Math.hypot(x, z + 18) < 8;
+        const nearPond = Math.hypot(x - 25, z - 8) < 10;
+        const nearSpawn = Math.hypot(x, z - 9) < 8;
+        if (!nearCabin && !nearPond && !nearSpawn) return { x, z };
+    }
+    return { x: (Math.random() - 0.5) * 100, z: (Math.random() - 0.5) * 100 };
+}
+
+function createPickup(type, x, z, subtype = 'log') {
     const group = new THREE.Group();
-    let mesh;
     let amount = 1;
+    const meshes = [];
 
     if (type === 'wood') {
-        mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 1.1, 7), materials.woodPickup);
-        mesh.rotation.z = Math.PI / 2;
-        mesh.position.y = 0.22;
-        amount = 2;
+        const addLog = (length, radius, px, py, pz, yaw = 0) => {
+            const log = new THREE.Mesh(
+                new THREE.CylinderGeometry(radius * 0.88, radius, length, 7),
+                materials.woodPickup
+            );
+            log.rotation.set(0, yaw, Math.PI / 2);
+            log.position.set(px, py, pz);
+            log.castShadow = true;
+            group.add(log);
+            meshes.push(log);
+        };
+
+        if (subtype === 'branch') {
+            addLog(0.9, 0.075, 0, 0.075, 0);
+            addLog(0.32, 0.045, 0.1, 0.13, 0.06, 0.45);
+            amount = 1;
+        } else if (subtype === 'pile') {
+            addLog(1.05, 0.12, -0.12, 0.12, -0.18, 0);
+            addLog(1.05, 0.12, 0.12, 0.12, 0.18, 0);
+            addLog(0.9, 0.12, 0, 0.34, 0, Math.PI / 2);
+            amount = 5;
+        } else {
+            addLog(1.65, 0.19, 0, 0.19, 0, Math.random() * Math.PI);
+            amount = 3;
+        }
     } else if (type === 'stone') {
-        mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), materials.rock);
-        mesh.position.y = 0.28;
+        const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17, 0), materials.rock);
+        mesh.position.y = 0.15;
+        mesh.scale.set(1.2, 0.72, 0.9);
+        mesh.rotation.set(Math.random() * 0.3, Math.random() * Math.PI, Math.random() * 0.2);
+        mesh.castShadow = true;
+        group.add(mesh);
+        meshes.push(mesh);
+        amount = 1;
     } else {
         const stem = new THREE.Mesh(
             new THREE.ConeGeometry(0.24, 0.55, 5),
@@ -332,81 +471,243 @@ function createPickup(type, x, z) {
         );
         stem.position.y = 0.28;
         group.add(stem);
+        meshes.push(stem);
         for (let i = 0; i < 3; i++) {
             const berry = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), materials.berry);
             berry.position.set((Math.random() - 0.5) * 0.36, 0.39 + Math.random() * 0.2, (Math.random() - 0.5) * 0.36);
             group.add(berry);
+            meshes.push(berry);
         }
-        mesh = null;
         amount = 2;
     }
 
-    if (mesh) {
-        mesh.castShadow = true;
-        group.add(mesh);
-    }
-    group.position.set(x, 0.05, z);
+    group.position.set(x, 0, z);
     scene.add(group);
-    pickups.push({ type, amount, x, z, group, collected: false, phase: Math.random() * Math.PI * 2 });
+    const pickup = {
+        kind: 'pickup',
+        type,
+        subtype,
+        amount,
+        x,
+        z,
+        node: group,
+        group,
+        meshes,
+        collected: false,
+        active: true
+    };
+    meshes.forEach(mesh => {
+        mesh.userData.resourceTarget = pickup;
+        interactiveMeshes.push(mesh);
+    });
+    pickups.push(pickup);
+    resourceTargets.push(pickup);
 }
 
 function createPickups() {
-    const types = ['wood', 'stone', 'berries'];
-    const counts = { wood: 27, stone: 24, berries: 20 };
+    const woodObjects = [
+        ...Array.from({ length: 8 }, () => 'log'),
+        ...Array.from({ length: 16 }, () => 'branch'),
+        ...Array.from({ length: 4 }, () => 'pile')
+    ];
 
-    for (const type of types) {
-        for (let i = 0; i < counts[type]; i++) {
-            const angle = Math.random() * Math.PI * 2;
-            const radius = 10 + Math.random() * 70;
-            createPickup(type, Math.cos(angle) * radius, Math.sin(angle) * radius);
-        }
+    for (const subtype of woodObjects) {
+        const point = randomForestPosition();
+        createPickup('wood', point.x, point.z, subtype);
+    }
+    for (let i = 0; i < 24; i++) {
+        const point = randomForestPosition();
+        createPickup('stone', point.x, point.z);
+    }
+    for (let i = 0; i < 20; i++) {
+        const point = randomForestPosition();
+        createPickup('berries', point.x, point.z);
     }
 }
 
-function createDeer(x, z) {
+function addAntlerBranch(parent, start, end, radius, material) {
+    const direction = new THREE.Vector3().subVectors(end, start);
+    const branch = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.45, radius, direction.length(), 6), material);
+    branch.position.copy(start).add(end).multiplyScalar(0.5);
+    branch.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    parent.add(branch);
+}
+
+let deerFurTexture;
+
+function getDeerFurTexture() {
+    if (deerFurTexture) return deerFurTexture;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#eee8dc';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < 1500; i++) {
+        const x = Math.random() * canvas.width;
+        const y = Math.random() * canvas.height;
+        context.strokeStyle = Math.random() < 0.82
+            ? 'rgba(77, 58, 42, 0.14)'
+            : 'rgba(255, 250, 235, 0.32)';
+        context.lineWidth = 0.35 + Math.random() * 0.55;
+        context.beginPath();
+        context.moveTo(x, y);
+        context.lineTo(x + (Math.random() - 0.5) * 2, y + 1 + Math.random() * 5);
+        context.stroke();
+    }
+
+    deerFurTexture = new THREE.CanvasTexture(canvas);
+    deerFurTexture.wrapS = THREE.RepeatWrapping;
+    deerFurTexture.wrapT = THREE.RepeatWrapping;
+    deerFurTexture.repeat.set(2, 1);
+    deerFurTexture.colorSpace = THREE.SRGBColorSpace;
+    deerFurTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return deerFurTexture;
+}
+
+function createDeer(x, z, hasAntlers = false) {
     const animal = new THREE.Group();
-    const coat = new THREE.MeshStandardMaterial({ color: 0x806044, roughness: 0.95 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x423629, roughness: 1 });
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.48, 0.9, 4, 8), coat);
-    body.rotation.z = Math.PI / 2;
-    body.position.y = 1.1;
+    const coat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(0x76513a).offsetHSL((Math.random() - 0.5) * 0.025, 0, (Math.random() - 0.5) * 0.07),
+        map: getDeerFurTexture(),
+        roughness: 0.96
+    });
+    const darkCoat = new THREE.MeshStandardMaterial({ color: 0x46382d, roughness: 1 });
+    const cream = new THREE.MeshStandardMaterial({ color: 0xd7c4a4, roughness: 0.98 });
+    const hoofMaterial = new THREE.MeshStandardMaterial({ color: 0x302a25, roughness: 1 });
+    const eyeMaterial = new THREE.MeshStandardMaterial({ color: 0x17130f, roughness: 0.42 });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), coat);
+    body.position.set(0, 1.14, 0);
+    body.scale.set(0.55, 0.45, 1.04);
+    body.castShadow = true;
+    body.receiveShadow = true;
     animal.add(body);
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 0.9, 7), coat);
-    neck.position.set(0, 1.5, 0.68);
-    neck.rotation.x = -0.3;
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), coat);
+    chest.position.set(0, 1.17, 0.66);
+    chest.scale.set(0.77, 1, 0.83);
+    chest.castShadow = true;
+    animal.add(chest);
+
+    const rump = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), cream);
+    rump.position.set(0, 1.23, -0.83);
+    rump.scale.set(0.9, 0.87, 0.3);
+    animal.add(rump);
+
+    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.58, 5, 10), coat);
+    neck.position.set(0, 1.57, 0.82);
+    neck.rotation.x = 0.42;
+    neck.castShadow = true;
     animal.add(neck);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 7), coat);
-    head.position.set(0, 1.82, 1.02);
-    animal.add(head);
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.84, 1.12);
+    animal.add(headPivot);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 14, 10), coat);
+    head.position.set(0, 0.02, 0.12);
+    head.scale.set(0.76, 0.83, 1.2);
+    head.castShadow = true;
+    headPivot.add(head);
 
-    const legs = [];
-    for (const x of [-0.28, 0.28]) {
-        for (const zOffset of [-0.42, 0.43]) {
-            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 0.82, 6), dark);
-            leg.position.set(x, 0.48, zOffset);
-            animal.add(leg);
-            legs.push(leg);
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), cream);
+    muzzle.position.set(0, -0.08, 0.39);
+    muzzle.scale.set(0.82, 0.72, 1.05);
+    headPivot.add(muzzle);
+
+    for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), eyeMaterial);
+        eye.position.set(side * 0.19, 0.1, 0.23);
+        headPivot.add(eye);
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), darkCoat);
+        ear.position.set(side * 0.3, 0.2, -0.03);
+        ear.scale.set(0.46, 0.55, 1.65);
+        ear.rotation.y = side * 0.38;
+        headPivot.add(ear);
+    }
+
+    if (hasAntlers) {
+        const antlerMaterial = new THREE.MeshStandardMaterial({ color: 0x9a8061, roughness: 0.96 });
+        for (const side of [-1, 1]) {
+            const base = new THREE.Vector3(side * 0.13, 0.22, 0.02);
+            const crown = new THREE.Vector3(side * 0.24, 0.62, 0);
+            const outer = new THREE.Vector3(side * 0.43, 0.77, 0);
+            addAntlerBranch(headPivot, base, crown, 0.055, antlerMaterial);
+            addAntlerBranch(headPivot, crown, outer, 0.048, antlerMaterial);
+            addAntlerBranch(
+                headPivot,
+                new THREE.Vector3(side * 0.23, 0.43, 0),
+                new THREE.Vector3(side * 0.42, 0.52, 0),
+                0.035,
+                antlerMaterial
+            );
+            addAntlerBranch(
+                headPivot,
+                new THREE.Vector3(side * 0.34, 0.67, 0),
+                new THREE.Vector3(side * 0.36, 0.9, 0),
+                0.03,
+                antlerMaterial
+            );
         }
     }
 
+    const legs = [];
     for (const side of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.4, 5), coat);
-        ear.position.set(side * 0.16, 2.05, 0.93);
-        ear.rotation.z = side * 0.45;
-        animal.add(ear);
+        for (const fore of [true, false]) {
+            const hip = new THREE.Group();
+            hip.position.set(side * 0.31, fore ? 0.86 : 0.9, fore ? 0.59 : -0.66);
+            animal.add(hip);
+
+            const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.065, 0.43, 8), coat);
+            upper.position.y = -0.2;
+            upper.castShadow = true;
+            hip.add(upper);
+
+            const knee = new THREE.Group();
+            knee.position.y = -0.4;
+            hip.add(knee);
+            const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.038, 0.42, 7), darkCoat);
+            lower.position.y = -0.2;
+            lower.castShadow = true;
+            knee.add(lower);
+
+            const hoof = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.17), hoofMaterial);
+            hoof.position.set(0, -0.405, 0.025);
+            hoof.castShadow = true;
+            knee.add(hoof);
+            legs.push({ hip, knee, phase: (side === 1) !== fore ? Math.PI : 0 });
+        }
     }
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.36, 7), cream);
+    tail.position.set(0, 1.25, -1.05);
+    tail.rotation.x = Math.PI / 2;
+    animal.add(tail);
 
     animal.position.set(x, 0, z);
     scene.add(animal);
-    deer.push({ animal, x, z, phase: Math.random() * Math.PI * 2, legs });
+    deer.push({
+        animal,
+        x,
+        z,
+        anchorX: x,
+        anchorZ: z,
+        targetX: x,
+        targetZ: z,
+        speed: 0,
+        heading: Math.PI,
+        nextDecision: elapsed + 1 + Math.random() * 3,
+        phase: Math.random() * Math.PI * 2,
+        legs,
+        headPivot
+    });
 }
 
 function populateWildlife() {
-    createDeer(-35, -22);
+    createDeer(-35, -22, true);
     createDeer(42, -34);
-    createDeer(-45, 36);
+    createDeer(-45, 36, true);
 }
 
 function setupOutfit() {
@@ -553,38 +854,203 @@ function updateDayAndWeather() {
     return isRaining;
 }
 
-function findNearbyPickup() {
-    let nearest = null;
-    let nearestDistance = Infinity;
-    for (const pickup of pickups) {
-        if (pickup.collected) continue;
-        const distance = Math.hypot(pickup.x - player.x, pickup.z - player.z);
-        if (distance < nearestDistance) {
-            nearest = pickup;
-            nearestDistance = distance;
-        }
+function createHeldTools() {
+    toolAssembly = new THREE.Group();
+    const handleMaterial = new THREE.MeshStandardMaterial({ color: 0x684a2d, roughness: 0.92 });
+    const steelMaterial = new THREE.MeshStandardMaterial({ color: 0x969b91, roughness: 0.48, metalness: 0.38 });
+    const handleGeometry = new THREE.CylinderGeometry(0.035, 0.05, 0.72, 8);
+
+    const axe = new THREE.Group();
+    const axeHandle = new THREE.Mesh(handleGeometry, handleMaterial);
+    axeHandle.position.y = -0.31;
+    axe.add(axeHandle);
+    const axeShape = new THREE.Shape();
+    axeShape.moveTo(-0.02, -0.13);
+    axeShape.lineTo(0.22, -0.17);
+    axeShape.lineTo(0.39, -0.04);
+    axeShape.lineTo(0.39, 0.04);
+    axeShape.lineTo(0.22, 0.17);
+    axeShape.lineTo(-0.02, 0.13);
+    axeShape.closePath();
+    const axeHead = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(axeShape, { depth: 0.07, bevelEnabled: true, bevelSize: 0.025, bevelThickness: 0.025, bevelSegments: 1 }),
+        steelMaterial
+    );
+    axeHead.position.set(0.015, 0.04, -0.035);
+    axe.add(axeHead);
+
+    const pickaxe = new THREE.Group();
+    const pickHandle = new THREE.Mesh(handleGeometry, handleMaterial);
+    pickHandle.position.y = -0.31;
+    pickaxe.add(pickHandle);
+    const pickHead = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.52, 8), steelMaterial);
+    pickHead.rotation.z = Math.PI / 2;
+    pickHead.position.set(0, 0.055, 0);
+    pickaxe.add(pickHead);
+    for (const side of [-1, 1]) {
+        const point = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 7), steelMaterial);
+        point.rotation.z = side * Math.PI / 2;
+        point.position.set(side * 0.34, 0.055, 0);
+        pickaxe.add(point);
     }
-    return { pickup: nearest, distance: nearestDistance };
+
+    toolAssembly.add(axe, pickaxe);
+    toolAssembly.userData.axe = axe;
+    toolAssembly.userData.pickaxe = pickaxe;
+    toolAssembly.position.set(0.48, -0.43, -0.78);
+    toolAssembly.rotation.set(-0.35, -0.13, -0.12);
+    toolAssembly.scale.setScalar(0.84);
+    toolAssembly.visible = false;
+    camera.add(toolAssembly);
+}
+
+function getLookedAtTarget() {
+    scene.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    interactionRaycaster.setFromCamera(screenCenter, camera);
+    interactionRaycaster.far = 4.5;
+    const intersection = interactionRaycaster.intersectObjects(interactiveMeshes, false)
+        .find(hit => hit.object.userData.resourceTarget?.active);
+    if (!intersection) return { target: null, distance: Infinity };
+    return {
+        target: intersection.object.userData.resourceTarget,
+        distance: intersection.distance
+    };
 }
 
 function updateInteractionHint() {
     if (elapsed - lastHintUpdate < 0.12) return;
     lastHintUpdate = elapsed;
-    const { pickup, distance } = findNearbyPickup();
+    const lookedAt = getLookedAtTarget();
+    lookedAtTarget = lookedAt.distance <= 4.5 ? lookedAt.target : null;
+    lookedAtDistance = lookedAt.distance;
     const pondDistance = Math.hypot(player.x - 25, player.z - 8);
     const hint = document.querySelector('#interaction-hint');
 
-    if (pondDistance < 8) {
+    if (lookedAtTarget?.kind === 'tree') {
+        const hits = lookedAtTarget.maxHealth - lookedAtTarget.health;
+        hint.textContent = `Press E to chop tree with axe (${hits}/${lookedAtTarget.maxHealth} hits).`;
+    } else if (lookedAtTarget?.kind === 'rock') {
+        const hits = lookedAtTarget.maxHealth - lookedAtTarget.health;
+        hint.textContent = `Press E to mine ${lookedAtTarget.size} rock with pickaxe (${hits}/${lookedAtTarget.maxHealth} hits).`;
+    } else if (lookedAtTarget?.kind === 'pickup') {
+        const pickup = lookedAtTarget;
+        if (pickup.type === 'wood') {
+            const name = pickup.subtype === 'pile' ? 'wood pile' : `${pickup.subtype}`;
+            hint.textContent = `Press E to collect ${name} (+${pickup.amount} wood).`;
+        } else if (pickup.type === 'stone') {
+            hint.textContent = 'Press E to collect pebble (+1 stone).';
+        } else {
+            hint.textContent = 'Press E to collect berries.';
+        }
+    } else if (pondDistance < 8) {
         hint.textContent = 'Press E to fill your water supply at the stream.';
-    } else if (pickup && distance < 3.4) {
-        const name = pickup.type === 'berries' ? 'berries' : pickup.type;
-        hint.textContent = `Press E to gather ${name}.`;
     } else {
         hint.textContent = 'Explore the forest and gather supplies.';
     }
 }
 
+function playToolSound(kind, breaking = false) {
+    if (!audioContext || !settings.soundEnabled) return;
+    const now = audioContext.currentTime;
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const filter = audioContext.createBiquadFilter();
+    oscillator.type = kind === 'rock' ? 'triangle' : 'sawtooth';
+    oscillator.frequency.setValueAtTime(kind === 'rock' ? 230 : 145, now);
+    oscillator.frequency.exponentialRampToValueAtTime(kind === 'rock' ? 82 : 58, now + 0.11);
+    filter.type = 'lowpass';
+    filter.frequency.value = kind === 'rock' ? 1100 : 650;
+    gain.gain.setValueAtTime(breaking ? 0.17 : 0.105, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    oscillator.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.15);
+}
+
+function updateToolSwing(delta) {
+    if (!toolAssembly) return;
+    toolAssembly.visible = gameStarted && lookedAtTarget?.kind !== 'pickup';
+    toolAssembly.userData.axe.visible = lookedAtTarget?.kind !== 'rock';
+    toolAssembly.userData.pickaxe.visible = lookedAtTarget?.kind === 'rock';
+    if (swingProgress < 1) {
+        swingProgress = Math.min(1, swingProgress + delta / 0.34);
+        const swing = Math.sin(swingProgress * Math.PI);
+        toolAssembly.rotation.x = -0.35 - swing * 0.9;
+        toolAssembly.rotation.z = -0.12 + swing * 0.3;
+    } else {
+        toolAssembly.rotation.x = THREE.MathUtils.damp(toolAssembly.rotation.x, -0.35, 10, delta);
+        toolAssembly.rotation.z = THREE.MathUtils.damp(toolAssembly.rotation.z, -0.12, 10, delta);
+    }
+}
+
+function damageResource(target) {
+    if (!target?.active || (target.kind !== 'tree' && target.kind !== 'rock')) return;
+    swingProgress = 0;
+    playToolSound(target.kind);
+    target.health--;
+    const damage = 1 - target.health / target.maxHealth;
+
+    if (target.kind === 'tree') {
+        target.materials[0].color.copy(target.baseColors[0]).lerp(new THREE.Color(0x392c22), damage * 0.55);
+        target.materials[1].color.copy(target.baseColors[1]).lerp(new THREE.Color(0x273b2c), damage * 0.25);
+        if (target.health <= 0) {
+            target.active = false;
+            target.collider.active = false;
+            target.fallingTime = 0;
+            target.fallDirection = player.x <= target.x ? 1 : -1;
+            lookedAtTarget = null;
+            showToast('Tree falling...');
+            playToolSound('wood', true);
+        } else {
+            showToast(`Chop... ${target.health} more hit${target.health === 1 ? '' : 's'}`);
+        }
+    } else {
+        target.material.color.copy(new THREE.Color(0x77796f)).lerp(new THREE.Color(0x4b4d48), damage * 0.58);
+        if (target.health <= 0) {
+            target.active = false;
+            target.collider.active = false;
+            target.breakingTime = 0;
+            lookedAtTarget = null;
+            showToast('Rock shattered!');
+            playToolSound('rock', true);
+        } else {
+            showToast(`Mining... ${target.health} more hit${target.health === 1 ? '' : 's'}`);
+        }
+    }
+}
+
+function collectTarget(target) {
+    if (!target?.active || target.kind !== 'pickup') return false;
+    target.active = false;
+    target.collected = true;
+    scene.remove(target.node);
+    inventory[target.type] += target.amount;
+    const label = target.type === 'wood'
+        ? `${target.amount} wood`
+        : target.type === 'stone'
+            ? '1 stone'
+            : `${target.amount} berries`;
+    showToast(`Collected ${label}`);
+    playTone(target.type === 'stone' ? 350 : 540);
+    updateHud();
+    return true;
+}
+
 function collectNearby() {
+    if (lookedAtTarget?.active && lookedAtDistance <= 4.5) {
+        if (lookedAtTarget.kind === 'tree' || lookedAtTarget.kind === 'rock') {
+            damageResource(lookedAtTarget);
+            return;
+        }
+        if (collectTarget(lookedAtTarget)) {
+            lookedAtTarget = null;
+            return;
+        }
+    }
+
     const pondDistance = Math.hypot(player.x - 25, player.z - 8);
     if (pondDistance < 8 && inventory.water < 6) {
         inventory.water = Math.min(6, inventory.water + 1);
@@ -594,19 +1060,7 @@ function collectNearby() {
         return;
     }
 
-    const { pickup, distance } = findNearbyPickup();
-    if (!pickup || distance > 3.4) {
-        showToast('Nothing nearby to gather');
-        return;
-    }
-
-    pickup.collected = true;
-    scene.remove(pickup.group);
-    inventory[pickup.type] += pickup.amount;
-    const label = pickup.type === 'berries' ? 'berries' : pickup.type;
-    showToast(`Collected ${pickup.amount} ${label}`);
-    playTone(pickup.type === 'stone' ? 350 : 540);
-    updateHud();
+    showToast('Look directly at a resource to interact');
 }
 
 function updateHud() {
@@ -729,6 +1183,7 @@ function movePlayer(delta) {
     const nextZ = THREE.MathUtils.clamp(player.z + directionZ * speed * delta, -122, 122);
 
     const blocked = colliders.some(collider =>
+        collider.active !== false &&
         Math.hypot(nextX - collider.x, nextZ - collider.z) < collider.radius
     );
     if (!blocked) {
@@ -755,25 +1210,166 @@ function movePlayer(delta) {
     return sprinting && movement.lengthSq() > 0;
 }
 
-function updateWorld(delta, isRaining) {
-    for (const { tree, phase } of swayingTrees) {
-        tree.rotation.z = Math.sin(elapsed * 0.55 + phase) * (isRaining ? 0.025 : 0.012);
+function addTreeStump(target) {
+    const stump = new THREE.Group();
+    const stumpMaterial = materials.barkLight.clone();
+    const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.48 * target.scale, 0.52 * target.scale, 0.3 * target.scale, 9),
+        stumpMaterial
+    );
+    base.position.y = 0.15 * target.scale;
+    base.castShadow = true;
+    stump.add(base);
+
+    const cut = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.43 * target.scale, 0.46 * target.scale, 0.035 * target.scale, 9),
+        new THREE.MeshStandardMaterial({ color: 0xb08b5e, roughness: 1 })
+    );
+    cut.position.y = 0.31 * target.scale;
+    stump.add(cut);
+    stump.position.set(target.x, 0, target.z);
+    scene.add(stump);
+    target.stump = stump;
+}
+
+function addRockFragments(target) {
+    const fragments = new THREE.Group();
+    const fragmentMaterial = materials.rock.clone();
+    for (let i = 0; i < 4; i++) {
+        const fragment = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16 + Math.random() * 0.08, 0), fragmentMaterial);
+        const angle = (i / 4) * Math.PI * 2;
+        const radius = 0.48 + Math.random() * 0.25;
+        fragment.position.set(Math.cos(angle) * radius, 0.12, Math.sin(angle) * radius);
+        fragment.scale.y = 0.72;
+        fragment.rotation.set(Math.random(), Math.random() * Math.PI, Math.random());
+        fragment.castShadow = true;
+        fragments.add(fragment);
     }
-    for (const pickup of pickups) {
-        if (!pickup.collected) {
-            pickup.group.position.y = 0.05 + Math.sin(elapsed * 1.7 + pickup.phase) * 0.08;
-            pickup.group.rotation.y += delta * 0.35;
+    fragments.position.set(target.x, 0, target.z);
+    scene.add(fragments);
+    target.fragments = fragments;
+}
+
+function restoreHarvestables() {
+    for (const target of resourceTargets) {
+        if (target.kind === 'pickup') {
+            target.active = true;
+            target.collected = false;
+            scene.add(target.node);
+            continue;
+        }
+
+        target.active = true;
+        target.health = target.maxHealth;
+        target.collider.active = true;
+        target.node.visible = true;
+        target.node.rotation.set(0, 0, 0);
+        if (target.kind === 'tree') {
+            target.node.scale.setScalar(target.scale);
+            target.materials.forEach((material, index) => material.color.copy(target.baseColors[index]));
+            if (target.stump) scene.remove(target.stump);
+            target.stump = null;
+            target.fallingTime = null;
+            target.state = 'standing';
+        } else {
+            target.material.color.copy(target.baseColor);
+            target.node.scale.setScalar(1);
+            if (target.fragments) scene.remove(target.fragments);
+            target.fragments = null;
+            target.breakingTime = null;
         }
     }
-    for (const animal of deer) {
-        const phase = elapsed * 0.18 + animal.phase;
-        animal.animal.position.x = animal.x + Math.sin(phase) * 2.4;
-        animal.animal.position.z = animal.z + Math.cos(phase * 0.72) * 1.7;
-        animal.animal.rotation.y = Math.atan2(Math.cos(phase) * 0.4, -Math.cos(phase * 0.72));
-        animal.legs.forEach((leg, index) => {
-            leg.rotation.x = Math.sin(elapsed * 4 + animal.phase + index * Math.PI) * 0.09;
-        });
+}
+
+function updateWorld(delta, isRaining) {
+    for (const { tree, phase, target } of swayingTrees) {
+        if (target.state === 'standing') {
+            tree.rotation.z = Math.sin(elapsed * 0.55 + phase) * (isRaining ? 0.025 : 0.012);
+        }
     }
+    for (const pickup of pickups) {
+        if (!pickup.collected && pickup.type === 'berries') pickup.group.rotation.y += delta * 0.08;
+    }
+    for (const animal of deer) {
+        const playerDistance = Math.hypot(player.x - animal.x, player.z - animal.z);
+        if (gameStarted && playerDistance < 11) {
+            const awayX = animal.x - player.x;
+            const awayZ = animal.z - player.z;
+            const length = Math.max(0.01, Math.hypot(awayX, awayZ));
+            animal.targetX = THREE.MathUtils.clamp(animal.x + awayX / length * 18, -105, 105);
+            animal.targetZ = THREE.MathUtils.clamp(animal.z + awayZ / length * 18, -105, 105);
+            animal.nextDecision = elapsed + 1.4;
+            animal.fleeing = true;
+        } else if (elapsed >= animal.nextDecision) {
+            animal.fleeing = false;
+            if (Math.random() < 0.64) {
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 3 + Math.random() * 9;
+                animal.targetX = animal.anchorX + Math.cos(angle) * radius;
+                animal.targetZ = animal.anchorZ + Math.sin(angle) * radius;
+            } else {
+                animal.targetX = animal.x;
+                animal.targetZ = animal.z;
+            }
+            animal.nextDecision = elapsed + 3 + Math.random() * 5;
+        }
+
+        const dx = animal.targetX - animal.x;
+        const dz = animal.targetZ - animal.z;
+        const distance = Math.hypot(dx, dz);
+        const targetSpeed = distance > 0.55 ? (animal.fleeing ? 4.1 : 1.05) : 0;
+        animal.speed = THREE.MathUtils.damp(animal.speed, targetSpeed, 2.2, delta);
+        if (distance > 0.02) {
+            const step = Math.min(distance, animal.speed * delta);
+            animal.x += dx / distance * step;
+            animal.z += dz / distance * step;
+            const targetHeading = Math.atan2(dx, dz);
+            let headingDelta = THREE.MathUtils.euclideanModulo(targetHeading - animal.heading + Math.PI, Math.PI * 2) - Math.PI;
+            animal.heading += headingDelta * (1 - Math.exp(-delta * 3.5));
+        }
+
+        animal.animal.position.set(animal.x, 0, animal.z);
+        animal.animal.rotation.y = animal.heading;
+        const gaitSpeed = 4 + animal.speed * 2.1;
+        const stride = Math.min(1, animal.speed / 3.3);
+        animal.legs.forEach(leg => {
+            const phase = elapsed * gaitSpeed + leg.phase + animal.phase;
+            leg.hip.rotation.x = Math.sin(phase) * (animal.fleeing ? 0.66 : 0.34) * stride;
+            leg.knee.rotation.x = Math.max(0, Math.sin(phase + 0.55)) * (animal.fleeing ? 0.72 : 0.38) * stride;
+        });
+        animal.headPivot.rotation.x = Math.sin(elapsed * 1.4 + animal.phase) * 0.025 + (animal.fleeing ? -0.12 : 0);
+    }
+
+    for (const target of resourceTargets) {
+        if (target.kind === 'tree' && target.fallingTime !== null) {
+            target.fallingTime += delta;
+            const progress = Math.min(1, target.fallingTime / 0.95);
+            const eased = 1 - Math.pow(1 - progress, 3);
+            target.node.rotation.z = target.fallDirection * eased * Math.PI * 0.49;
+            if (progress === 1) {
+                target.node.visible = false;
+                target.fallingTime = null;
+                target.state = 'harvested';
+                addTreeStump(target);
+                inventory.wood += target.reward;
+                showToast(`Tree felled — collected ${target.reward} wood`);
+                updateHud();
+            }
+        } else if (target.kind === 'rock' && target.breakingTime !== null) {
+            target.breakingTime += delta;
+            const progress = Math.min(1, target.breakingTime / 0.32);
+            target.node.scale.setScalar(1 - progress * 0.85);
+            if (progress === 1) {
+                target.node.visible = false;
+                target.breakingTime = null;
+                addRockFragments(target);
+                inventory.stone += target.reward;
+                showToast(`Rock mined — collected ${target.reward} stone`);
+                updateHud();
+            }
+        }
+    }
+
     if (campfire) {
         const flame = campfire.getObjectByName('flame');
         flame.scale.y = 0.88 + Math.sin(elapsed * 8) * 0.16;
@@ -806,6 +1402,8 @@ function startGame() {
 function returnToMenu() {
     gameStarted = false;
     keys.clear();
+    lookedAtTarget = null;
+    lookedAtDistance = Infinity;
     if (document.pointerLockElement) document.exitPointerLock();
     pauseScreen.hidden = true;
     hud.hidden = true;
@@ -820,12 +1418,7 @@ function returnToMenu() {
     survival.thirst = 100;
     survival.stamina = 100;
     for (const name of Object.keys(inventory)) inventory[name] = 0;
-    pickups.forEach(pickup => {
-        if (pickup.collected) {
-            pickup.collected = false;
-            scene.add(pickup.group);
-        }
-    });
+    restoreHarvestables();
     if (campfire) {
         scene.remove(campfire);
         campfire = null;
@@ -850,6 +1443,7 @@ function animate() {
 
     updateDayAndWeather();
     updateWorld(delta, isRaining);
+    updateToolSwing(delta);
     renderer.render(scene, camera);
 }
 
@@ -948,5 +1542,6 @@ setupOutfit();
 createWorld();
 createPickups();
 populateWildlife();
+createHeldTools();
 updateHud();
 animate();
