@@ -320,6 +320,45 @@ kbd {
     pointer-events: none;
 }
 
+.day-announcement {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    display: grid;
+    gap: 5px;
+    min-width: 190px;
+    padding: 12px 20px;
+    transform: translate(-50%, -6px);
+    border: 1px solid rgba(225, 230, 205, 0.22);
+    border-radius: 4px;
+    background: rgba(13, 20, 15, 0.78);
+    text-align: center;
+    text-shadow: 0 1px 3px #000;
+    opacity: 0;
+    transition: opacity 1.6s ease, transform 1.6s ease;
+}
+
+.day-announcement.visible {
+    transform: translate(-50%, 0);
+    opacity: 1;
+}
+
+.day-announcement.fading {
+    opacity: 0;
+}
+
+.day-announcement strong {
+    color: #d7dda9;
+    font-size: 0.9rem;
+    letter-spacing: 0.14em;
+}
+
+.day-announcement span {
+    color: #d3d5c6;
+    font-size: 0.72rem;
+    letter-spacing: 0.08em;
+}
+
 .status-panel,
 .inventory-panel,
 .action-panel {
@@ -442,15 +481,15 @@ kbd {
     bottom: 118px;
     left: 50%;
     display: flex;
-    gap: 6px;
+    gap: 4px;
     transform: translateX(-50%);
     pointer-events: auto;
 }
 
 .hotbar-slot {
     position: relative;
-    width: 58px;
-    height: 58px;
+    width: 46px;
+    height: 46px;
     border: 1px solid rgba(225, 230, 205, 0.38);
     border-radius: 4px;
     background: rgba(13, 20, 15, 0.82);
@@ -467,23 +506,23 @@ kbd {
     top: 3px;
     left: 6px;
     color: #bdc39c;
-    font-size: 0.65rem;
+    font-size: 0.58rem;
 }
 
 .slot-icon {
     display: grid;
     height: 100%;
     place-items: center;
-    font-size: 0.72rem;
+    font-size: 0.62rem;
     font-weight: 800;
 }
 
 .slot-qty {
     position: absolute;
-    right: 5px;
+    right: 4px;
     bottom: 3px;
     color: #e8edc8;
-    font-size: 0.68rem;
+    font-size: 0.6rem;
 }
 
 #crosshair {

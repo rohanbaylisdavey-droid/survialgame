@@ -64,7 +64,7 @@
             <li><kbd>W A S D</kbd> Move <span><kbd>Mouse</kbd> Look</span></li>
             <li><kbd>Space</kbd> Jump <span><kbd>Shift</kbd> Sprint</span></li>
             <li><kbd>E</kbd> Chop or mine a targeted resource, or collect wood and pebbles</li>
-            <li><kbd>1-4</kbd> Select hotbar items <span><kbd>F</kbd> Toggle flashlight</span></li>
+            <li><kbd>1-5</kbd> Select hotbar items <span><kbd>3</kbd> then <kbd>F</kbd> Toggle flashlight; <kbd>5</kbd> then <kbd>F</kbd> eat berries</span></li>
             <li><kbd>Esc</kbd> Pause and release the mouse</li>
             <li>Eat berries and drink at the stream to stay alive.</li>
             <li>Craft a campfire when you have <strong>4 wood</strong> and <strong>3 stones</strong>.</li>
@@ -82,6 +82,10 @@
     </section>
 
     <section id="game-hud" aria-label="Survival status" hidden>
+        <div id="day-announcement" class="day-announcement" aria-live="polite" hidden>
+            <strong id="day-announcement-day">DAY 1</strong>
+            <span id="day-announcement-info">DAYLIGHT · CLOUDY</span>
+        </div>
         <div class="status-panel">
             <div class="status-row"><span>Health</span><div class="meter"><div id="health-meter" class="meter-fill health-fill"></div></div></div>
             <div class="status-row"><span>Hunger</span><div class="meter"><div id="hunger-meter" class="meter-fill hunger-fill"></div></div></div>
@@ -96,7 +100,7 @@
             <div>Water <strong id="water-count">0</strong></div>
             <div>Flint <strong id="flint-count">0</strong></div>
             <div>Meat <strong id="meat-count">0</strong></div>
-            <div>Flashlight <strong id="flashlight-count">0</strong></div>
+            <div>Flashlight <strong id="flashlight-count">1</strong></div>
         </div>
         <div class="action-panel">
             <p id="world-status">DAY 1 · CLEAR</p>
@@ -114,6 +118,7 @@
             <button class="hotbar-slot" type="button" data-slot="1"><span class="slot-key">2</span><span class="slot-icon">PICK</span></button>
             <button class="hotbar-slot" type="button" data-slot="2"><span class="slot-key">3</span><span class="slot-icon" id="slot-flashlight">FL</span><span class="slot-qty" id="slot-flashlight-qty"></span></button>
             <button class="hotbar-slot" type="button" data-slot="3"><span class="slot-key">4</span><span class="slot-icon" id="slot-meat">--</span><span class="slot-qty" id="slot-meat-qty"></span></button>
+            <button class="hotbar-slot" type="button" data-slot="4"><span class="slot-key">5</span><span class="slot-icon" id="slot-berries">BERRY</span><span class="slot-qty" id="slot-berries-qty"></span></button>
         </div>
         <div id="crosshair" aria-hidden="true">+</div>
         <div id="toast" role="status" aria-live="polite"></div>

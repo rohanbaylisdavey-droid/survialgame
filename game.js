@@ -4,6 +4,9 @@ const gameRoot = document.querySelector('#game');
 const mainMenu = document.querySelector('#main-menu');
 const pauseScreen = document.querySelector('#pause-screen');
 const hud = document.querySelector('#game-hud');
+const dayAnnouncement = document.querySelector('#day-announcement');
+const dayAnnouncementDay = document.querySelector('#day-announcement-day');
+const dayAnnouncementInfo = document.querySelector('#day-announcement-info');
 const settingsPanel = document.querySelector('#settings-panel');
 const instructionsPanel = document.querySelector('#instructions-panel');
 const playButton = document.querySelector('#play-button');
@@ -46,7 +49,7 @@ const wolves = [];
 const foxes = [];
 const rabbits = [];
 const birds = [];
-const inventory = { wood: 0, stone: 0, berries: 0, water: 0, flint: 0, meat: 0, flashlight: 0 };
+const inventory = { wood: 0, stone: 0, berries: 0, water: 0, flint: 0, meat: 0, flashlight: 1 };
 const survival = { health: 100, hunger: 100, thirst: 100, stamina: 100 };
 const player = { x: 0, z: 9, eyeHeight: 1.7, verticalVelocity: 0, grounded: true };
 const settings = { sensitivity: 1, soundEnabled: true };
@@ -55,6 +58,8 @@ let pitch = 0;
 let elapsed = 0;
 let gameStarted = false;
 let toastTimeout;
+let dayAnnouncementTimeout;
+let dayAnnouncementHideTimeout;
 let lastHintUpdate = 0;
 let audioContext;
 let ambienceGain;
@@ -226,6 +231,7 @@ function createRock(x, z, scale = 1) {
     rock.castShadow = true;
     rock.receiveShadow = true;
     scene.add(rock);
+    colliders.push({ x, z, radius: 0.9 * scale, active: true });
 }
 
 function createMineableRock(x, z, size = 'medium') {
@@ -1180,6 +1186,31 @@ function showToast(message) {
     toastTimeout = window.setTimeout(() => toast.classList.remove('visible'), 2200);
 }
 
+function showDayAnnouncement() {
+    window.clearTimeout(dayAnnouncementTimeout);
+    window.clearTimeout(dayAnnouncementHideTimeout);
+    dayAnnouncement.hidden = false;
+    dayAnnouncement.classList.remove('visible', 'fading');
+    window.requestAnimationFrame(() => {
+        if (gameStarted) dayAnnouncement.classList.add('visible');
+    });
+    dayAnnouncementTimeout = window.setTimeout(() => {
+        dayAnnouncement.classList.remove('visible');
+        dayAnnouncement.classList.add('fading');
+        dayAnnouncementHideTimeout = window.setTimeout(() => {
+            dayAnnouncement.hidden = true;
+            dayAnnouncement.classList.remove('fading');
+        }, 1600);
+    }, 30000);
+}
+
+function hideDayAnnouncement() {
+    window.clearTimeout(dayAnnouncementTimeout);
+    window.clearTimeout(dayAnnouncementHideTimeout);
+    dayAnnouncement.hidden = true;
+    dayAnnouncement.classList.remove('visible', 'fading');
+}
+
 function startAmbience() {
     if (!settings.soundEnabled) return;
 
@@ -1324,6 +1355,8 @@ function updateDayAndWeather() {
         : (isDawn ? 'DAWN' : 'NIGHT');
     document.querySelector('#world-status').textContent =
         `DAY ${day} · ${timeLabel} · ${weatherLabel}`;
+    dayAnnouncementDay.textContent = `DAY ${day}`;
+    dayAnnouncementInfo.textContent = `${timeLabel} · ${weatherLabel}`;
     return isRaining;
 }
 
@@ -1619,9 +1652,13 @@ function updateHud() {
     document.querySelector('#slot-flashlight-qty').textContent = inventory.flashlight > 0 ? '1' : '';
     document.querySelector('#slot-meat').textContent = inventory.meat > 0 ? 'MEAT' : '--';
     document.querySelector('#slot-meat-qty').textContent = inventory.meat > 0 ? String(inventory.meat) : '';
+    document.querySelector('#slot-berries').textContent = inventory.berries > 0 ? 'BERRY' : '--';
+    document.querySelector('#slot-berries-qty').textContent = inventory.berries > 0 ? String(inventory.berries) : '';
     document.querySelectorAll('.hotbar-slot').forEach((slot, index) => {
         slot.classList.toggle('selected', index === selectedSlot);
         slot.disabled = index === 2 && inventory.flashlight === 0;
+        if (index === 3) slot.disabled = inventory.meat === 0;
+        if (index === 4) slot.disabled = inventory.berries === 0;
     });
 }
 
@@ -2043,18 +2080,21 @@ function requestPointerLock() {
 function startGame() {
     if (gameStarted) return;
     gameStarted = true;
+    elapsed = 0;
     mainMenu.hidden = true;
     document.querySelector('.menu-copy').textContent =
         'Find your footing. Gather what you need. Make it through the night.';
     playButton.textContent = 'PLAY';
     pauseScreen.hidden = true;
     hud.hidden = false;
+    showDayAnnouncement();
     startAmbience();
     requestPointerLock();
 }
 
 function returnToMenu() {
     gameStarted = false;
+    hideDayAnnouncement();
     keys.clear();
     lookedAtTarget = null;
     lookedAtDistance = Infinity;
@@ -2076,6 +2116,7 @@ function returnToMenu() {
     cabinDoorOpen = false;
     cabinDoorProgress = 0;
     for (const name of Object.keys(inventory)) inventory[name] = 0;
+    inventory.flashlight = 1;
     restoreHarvestables();
     for (const animal of deer) {
         animal.defeated = false;
@@ -2172,7 +2213,7 @@ document.addEventListener('keydown', event => {
     if (event.code === 'Space') event.preventDefault();
     keys.add(event.code);
     if (event.code === 'KeyE' && !event.repeat) collectNearby();
-    if (/^Digit[1-4]$/.test(event.code) && !event.repeat) {
+    if (/^Digit[1-5]$/.test(event.code) && !event.repeat) {
         const slot = Number(event.code.slice(-1)) - 1;
         if (slot === 2 && inventory.flashlight === 0) {
             showToast('Craft a flashlight first');
@@ -2182,12 +2223,18 @@ document.addEventListener('keydown', event => {
             showToast('Slot 4 is available for collected meat');
             return;
         }
+        if (slot === 4 && inventory.berries === 0) {
+            showToast('Collect berries first');
+            return;
+        }
         selectedSlot = slot;
         updateHud();
     }
     if (event.code === 'KeyF' && !event.repeat && selectedSlot === 2 && inventory.flashlight > 0) {
         flashlightOn = !flashlightOn;
         showToast(`Flashlight ${flashlightOn ? 'on' : 'off'}`);
+    } else if (event.code === 'KeyF' && !event.repeat && selectedSlot === 4) {
+        eatBerries();
     }
 });
 
@@ -2232,6 +2279,10 @@ document.querySelectorAll('.hotbar-slot').forEach(slot => {
         }
         if (index === 3 && inventory.meat === 0) {
             showToast('Slot 4 is available for collected meat');
+            return;
+        }
+        if (index === 4 && inventory.berries === 0) {
+            showToast('Collect berries first');
             return;
         }
         selectedSlot = index;
