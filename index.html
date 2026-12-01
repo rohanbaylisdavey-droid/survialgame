@@ -1,41 +1,112 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#17251b">
     <title>Forest Survival</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <main id="game" aria-label="Forest Survival game world"></main>
 
-    <div id="game"></div>
+    <section id="main-menu" class="screen" aria-labelledby="game-title">
+        <div class="menu-card">
+            <p class="eyebrow">A WILDERNESS SURVIVAL GAME</p>
+            <h1 id="game-title">FOREST<br><span>SURVIVAL</span></h1>
+            <p class="menu-copy">Find your footing. Gather what you need. Make it through the night.</p>
 
-    <div id="start-screen" role="dialog" aria-labelledby="game-title" aria-describedby="start-hint">
-        <h1 id="game-title">FOREST SURVIVAL</h1>
-        <div class="customization">
-            <div class="sprite-preview" aria-label="Player sprite preview">
-                <span class="sprite-head"></span>
-                <span class="sprite-body"></span>
-                <span class="sprite-arm sprite-arm-left"></span>
-                <span class="sprite-arm sprite-arm-right"></span>
-                <span class="sprite-leg sprite-leg-left"></span>
-                <span class="sprite-leg sprite-leg-right"></span>
+            <div class="customization">
+                <div class="sprite-preview" aria-label="Player outfit preview">
+                    <span class="sprite-head"></span>
+                    <span class="sprite-body"></span>
+                    <span class="sprite-arm sprite-arm-left"></span>
+                    <span class="sprite-arm sprite-arm-right"></span>
+                    <span class="sprite-leg sprite-leg-left"></span>
+                    <span class="sprite-leg sprite-leg-right"></span>
+                </div>
+                <div>
+                    <p class="section-label">OUTFIT COLOR</p>
+                    <div class="color-options" role="group" aria-label="Choose outfit color">
+                        <button class="color-option selected" type="button" data-color="#78945b" aria-label="Moss green" aria-pressed="true"></button>
+                        <button class="color-option" type="button" data-color="#607f9c" aria-label="Slate blue" aria-pressed="false"></button>
+                        <button class="color-option" type="button" data-color="#a8664c" aria-label="Rust red" aria-pressed="false"></button>
+                        <button class="color-option" type="button" data-color="#9275a0" aria-label="Heather purple" aria-pressed="false"></button>
+                    </div>
+                </div>
             </div>
-            <p>Choose your sprite color</p>
-            <div class="color-options" role="group" aria-label="Sprite color">
-                <button class="color-option selected" type="button" data-color="#4f8a4b" aria-label="Green" aria-pressed="true"></button>
-                <button class="color-option" type="button" data-color="#4b75a8" aria-label="Blue" aria-pressed="false"></button>
-                <button class="color-option" type="button" data-color="#b44d3e" aria-label="Red" aria-pressed="false"></button>
-                <button class="color-option" type="button" data-color="#8b5ca8" aria-label="Purple" aria-pressed="false"></button>
+
+            <button id="play-button" class="primary-button" type="button">PLAY</button>
+            <div class="menu-actions">
+                <button id="settings-button" class="text-button" type="button">Settings</button>
+                <button id="instructions-button" class="text-button" type="button">Instructions</button>
+            </div>
+            <p class="menu-hint">Press Space to begin</p>
+        </div>
+    </section>
+
+    <section id="settings-panel" class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+        <h2 id="settings-title">Settings</h2>
+        <label class="setting-row" for="sensitivity">
+            <span>Mouse sensitivity</span>
+            <input id="sensitivity" type="range" min="0.5" max="3" step="0.1" value="1">
+        </label>
+        <label class="setting-row" for="sound-toggle">
+            <span>Environmental sound</span>
+            <input id="sound-toggle" type="checkbox" checked>
+        </label>
+        <button class="secondary-button close-dialog" type="button">Done</button>
+    </section>
+
+    <section id="instructions-panel" class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="instructions-title" hidden>
+        <h2 id="instructions-title">Survival guide</h2>
+        <ul class="instructions-list">
+            <li><kbd>W A S D</kbd> Move <span><kbd>Mouse</kbd> Look</span></li>
+            <li><kbd>Space</kbd> Jump <span><kbd>Shift</kbd> Sprint</span></li>
+            <li><kbd>E</kbd> Gather nearby resources or water</li>
+            <li><kbd>Esc</kbd> Pause and release the mouse</li>
+            <li>Eat berries and drink at the stream to stay alive.</li>
+            <li>Craft a campfire when you have <strong>4 wood</strong> and <strong>3 stones</strong>.</li>
+        </ul>
+        <button class="secondary-button close-dialog" type="button">Got it</button>
+    </section>
+
+    <section id="pause-screen" class="screen" hidden>
+        <div class="menu-card pause-card">
+            <p class="eyebrow">TAKE A BREATH</p>
+            <h2>PAUSED</h2>
+            <button id="resume-button" class="primary-button" type="button">RESUME</button>
+            <button id="return-menu-button" class="text-button" type="button">Return to menu</button>
+        </div>
+    </section>
+
+    <section id="game-hud" aria-label="Survival status" hidden>
+        <div class="status-panel">
+            <div class="status-row"><span>Health</span><div class="meter"><div id="health-meter" class="meter-fill health-fill"></div></div></div>
+            <div class="status-row"><span>Hunger</span><div class="meter"><div id="hunger-meter" class="meter-fill hunger-fill"></div></div></div>
+            <div class="status-row"><span>Thirst</span><div class="meter"><div id="thirst-meter" class="meter-fill thirst-fill"></div></div></div>
+            <div class="status-row"><span>Stamina</span><div class="meter"><div id="stamina-meter" class="meter-fill stamina-fill"></div></div></div>
+        </div>
+        <div class="inventory-panel">
+            <p class="section-label">PACK</p>
+            <div>Wood <strong id="wood-count">0</strong></div>
+            <div>Stone <strong id="stone-count">0</strong></div>
+            <div>Berries <strong id="berry-count">0</strong></div>
+            <div>Water <strong id="water-count">0</strong></div>
+        </div>
+        <div class="action-panel">
+            <p id="world-status">DAY 1 · CLEAR</p>
+            <p id="interaction-hint">Explore the forest and gather supplies.</p>
+            <div class="action-buttons">
+                <button id="eat-button" type="button">Eat berries</button>
+                <button id="drink-button" type="button">Drink water</button>
+                <button id="craft-button" type="button">Craft campfire</button>
             </div>
         </div>
-        <button id="start-button" type="button">Start exploring</button>
-        <p id="start-hint">Press Space to start</p>
-        <p>WASD to move | Mouse to look</p>
-    </div>
+        <div id="crosshair" aria-hidden="true">+</div>
+        <div id="toast" role="status" aria-live="polite"></div>
+    </section>
 
     <script type="module" src="game.js"></script>
-
 </body>
 </html>
