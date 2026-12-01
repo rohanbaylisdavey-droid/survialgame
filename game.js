@@ -51,6 +51,7 @@ let yaw = 0;
 let pitch = 0;
 let elapsed = 0;
 let gameStarted = false;
+let pointerLockAcquired = false;
 let toastTimeout;
 let lastHintUpdate = 0;
 let audioContext;
@@ -1762,6 +1763,7 @@ function requestPointerLock() {
 function startGame() {
     if (gameStarted) return;
     gameStarted = true;
+    pointerLockAcquired = false;
     mainMenu.hidden = true;
     document.querySelector('.menu-copy').textContent =
         'Find your footing. Gather what you need. Make it through the night.';
@@ -1774,6 +1776,7 @@ function startGame() {
 
 function returnToMenu() {
     gameStarted = false;
+    pointerLockAcquired = false;
     keys.clear();
     lookedAtTarget = null;
     lookedAtDistance = Infinity;
@@ -1922,11 +1925,12 @@ document.addEventListener('mousemove', event => {
 
 document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === renderer.domElement;
-    if (gameStarted && !locked) {
+    if (locked) {
+        pointerLockAcquired = true;
+        pauseScreen.hidden = true;
+    } else if (gameStarted && pointerLockAcquired) {
         keys.clear();
         pauseScreen.hidden = false;
-    } else if (locked) {
-        pauseScreen.hidden = true;
     }
 });
 
