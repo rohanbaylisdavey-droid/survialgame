@@ -51,7 +51,6 @@ let yaw = 0;
 let pitch = 0;
 let elapsed = 0;
 let gameStarted = false;
-let pointerLockAcquired = false;
 let toastTimeout;
 let lastHintUpdate = 0;
 let audioContext;
@@ -424,28 +423,6 @@ function createGrass() {
         const z = (Math.random() - 0.5) * 340;
         if ((Math.abs(x) < 5 && z > 8 && z < 40) || (Math.abs(x) < 12 && z < -10 && z > -26)) {
             dummy.position.set(x + 14, 0, z);
-        } else if (type === 'flint') {
-            const mesh = new THREE.Mesh(
-                new THREE.DodecahedronGeometry(0.16, 1),
-                new THREE.MeshStandardMaterial({ color: 0x3f4640, roughness: 0.72, metalness: 0.12 })
-            );
-            mesh.position.set(0, 0.14, 0);
-            mesh.scale.set(1.25, 0.58, 0.85);
-            mesh.rotation.set(Math.random() * 0.3, Math.random() * Math.PI, Math.random() * 0.2);
-            mesh.castShadow = true;
-            group.add(mesh);
-            meshes.push(mesh);
-            amount = 1;
-        } else if (type === 'meat') {
-            const mesh = new THREE.Mesh(
-                new THREE.BoxGeometry(0.5, 0.12, 0.28),
-                new THREE.MeshStandardMaterial({ color: 0x963f32, roughness: 0.82 })
-            );
-            mesh.position.y = 0.12;
-            mesh.castShadow = true;
-            group.add(mesh);
-            meshes.push(mesh);
-            amount = 1;
         } else {
             dummy.position.set(x, 0, z);
         }
@@ -545,6 +522,28 @@ function createPickup(type, x, z, subtype = 'log') {
         mesh.position.y = 0.15;
         mesh.scale.set(1.2, 0.72, 0.9);
         mesh.rotation.set(Math.random() * 0.3, Math.random() * Math.PI, Math.random() * 0.2);
+        mesh.castShadow = true;
+        group.add(mesh);
+        meshes.push(mesh);
+        amount = 1;
+    } else if (type === 'flint') {
+        const mesh = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.16, 1),
+            new THREE.MeshStandardMaterial({ color: 0x3f4640, roughness: 0.72, metalness: 0.12 })
+        );
+        mesh.position.y = 0.14;
+        mesh.scale.set(1.25, 0.58, 0.85);
+        mesh.rotation.set(Math.random() * 0.3, Math.random() * Math.PI, Math.random() * 0.2);
+        mesh.castShadow = true;
+        group.add(mesh);
+        meshes.push(mesh);
+        amount = 1;
+    } else if (type === 'meat') {
+        const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.5, 0.12, 0.28),
+            new THREE.MeshStandardMaterial({ color: 0x963f32, roughness: 0.82 })
+        );
+        mesh.position.y = 0.12;
         mesh.castShadow = true;
         group.add(mesh);
         meshes.push(mesh);
@@ -1763,7 +1762,6 @@ function requestPointerLock() {
 function startGame() {
     if (gameStarted) return;
     gameStarted = true;
-    pointerLockAcquired = false;
     mainMenu.hidden = true;
     document.querySelector('.menu-copy').textContent =
         'Find your footing. Gather what you need. Make it through the night.';
@@ -1776,7 +1774,6 @@ function startGame() {
 
 function returnToMenu() {
     gameStarted = false;
-    pointerLockAcquired = false;
     keys.clear();
     lookedAtTarget = null;
     lookedAtDistance = Infinity;
@@ -1925,12 +1922,11 @@ document.addEventListener('mousemove', event => {
 
 document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === renderer.domElement;
-    if (locked) {
-        pointerLockAcquired = true;
-        pauseScreen.hidden = true;
-    } else if (gameStarted && pointerLockAcquired) {
+    if (gameStarted && !locked) {
         keys.clear();
         pauseScreen.hidden = false;
+    } else if (locked) {
+        pauseScreen.hidden = true;
     }
 });
 
