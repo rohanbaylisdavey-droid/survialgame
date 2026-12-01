@@ -1,0 +1,22 @@
+
+body {
+    margin: 0;
+    overflow: hidden;
+    background: #17251b;
+    font-family: Arial, sans-serif;
+}
+
+#game {
+    width: 100vw;
+    height: 100vh;
+}
+
+#instructions {
+    position: absolute;
+    top: 30px;
+    left: 30px;
+    color: white;
+    background: rgba(0, 0, 0, 0.6);
+    padding: 20px;
+    border-radius: 10px;
+}
