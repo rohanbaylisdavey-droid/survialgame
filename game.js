@@ -49,7 +49,7 @@ const wolves = [];
 const foxes = [];
 const rabbits = [];
 const birds = [];
-const inventory = { wood: 0, stone: 0, berries: 0, water: 0, flint: 0, meat: 0, flashlight: 1 };
+const inventory = { wood: 0, stone: 0, berries: 0, water: 0, flint: 0, meat: 0, cookedMeat: 0, flashlight: 0 };
 const survival = { health: 100, hunger: 100, thirst: 100, stamina: 100 };
 const player = { x: 0, z: 9, eyeHeight: 1.7, verticalVelocity: 0, grounded: true };
 const settings = { sensitivity: 1, soundEnabled: true };
@@ -67,15 +67,17 @@ let rainGain;
 let windSource;
 let campfire;
 let campfireLight;
+let campfireTarget;
+let campfireCollider;
+let lastFireSound = 0;
 let toolAssembly;
 let swingProgress = 1;
 let lookedAtTarget = null;
 let lookedAtDistance = Infinity;
-let cabinDoorOpen = false;
-let cabinDoorProgress = 0;
 let selectedSlot = 0;
+let cookingPanelOpen = false;
 let flashlightOn = false;
-let flashlightLight = null;
+let flashlightLight;
 const interactionRaycaster = new THREE.Raycaster();
 const screenCenter = new THREE.Vector2(0, 0);
 
@@ -89,9 +91,6 @@ const materials = {
         new THREE.MeshStandardMaterial({ color: 0x466b49, roughness: 0.95 })
     ],
     rock: new THREE.MeshStandardMaterial({ color: 0x77796f, roughness: 1 }),
-    cabin: new THREE.MeshStandardMaterial({ color: 0x69472d, roughness: 0.91 }),
-    roof: new THREE.MeshStandardMaterial({ color: 0x34362f, roughness: 0.95 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x9cbdad, roughness: 0.4 }),
     woodPickup: new THREE.MeshStandardMaterial({ color: 0x987044, roughness: 0.9 }),
     berry: new THREE.MeshStandardMaterial({ color: 0x822f42, roughness: 0.62 })
 };
@@ -143,14 +142,6 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), materials.groun
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
-
-const path = new THREE.Mesh(
-    new THREE.PlaneGeometry(5, 75),
-    new THREE.MeshStandardMaterial({ color: 0x73684e, roughness: 1 })
-);
-path.rotation.x = -Math.PI / 2;
-path.position.set(0, 0.012, 16);
-scene.add(path);
 
 function createTree(x, z, scale = 1) {
     const tree = new THREE.Group();
@@ -287,114 +278,6 @@ function createMineableRock(x, z, size = 'medium') {
     resourceTargets.push(target);
 }
 
-function createCabin() {
-    const cabin = new THREE.Group();
-    const wallMaterial = materials.cabin.clone();
-    const interiorWallMaterial = new THREE.MeshStandardMaterial({ color: 0x80603f, roughness: 0.9 });
-
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(7.7, 0.12, 5.7), new THREE.MeshStandardMaterial({ color: 0x60462f, roughness: 0.88 }));
-    floor.position.y = 0.06;
-    floor.receiveShadow = true;
-    cabin.add(floor);
-
-    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(8, 0.12, 6), new THREE.MeshStandardMaterial({ color: 0x513a29, roughness: 0.92 }));
-    ceiling.position.y = 4.45;
-    ceiling.castShadow = true;
-    ceiling.receiveShadow = true;
-    cabin.add(ceiling);
-
-    for (const x of [-4, 4]) {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.4, 6), wallMaterial);
-        wall.position.set(x, 2.2, 0);
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        cabin.add(wall);
-    }
-    for (const z of [-3, 3]) {
-        if (z === 3) continue;
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(8, 4.4, 0.18), wallMaterial);
-        wall.position.set(0, 2.2, z);
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        cabin.add(wall);
-    }
-    for (const x of [-3.15, 3.15]) {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(1.7, 4.4, 0.18), wallMaterial);
-        wall.position.set(x, 2.2, 3);
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        cabin.add(wall);
-    }
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.5, 0.18), wallMaterial);
-    lintel.position.set(0, 3.7, 3);
-    lintel.castShadow = true;
-    lintel.receiveShadow = true;
-    cabin.add(lintel);
-
-    const doorHinge = new THREE.Group();
-    doorHinge.position.set(-0.725, 0, 3.04);
-    const door = new THREE.Mesh(
-        new THREE.BoxGeometry(1.45, 2.9, 0.16),
-        new THREE.MeshStandardMaterial({ color: 0x3c3023, roughness: 0.95 })
-    );
-    door.position.set(0.725, 1.45, 0);
-    door.castShadow = true;
-    doorHinge.add(door);
-    door.userData.resourceTarget = { kind: 'door', active: true };
-    interactiveMeshes.push(door);
-    cabin.userData.door = doorHinge;
-    cabin.userData.doorPanel = door;
-    cabin.add(doorHinge);
-
-    for (const x of [-2.55, 2.55]) {
-        const frameTop = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.12, 0.16), interiorWallMaterial);
-        frameTop.position.set(x, 3.18, 3.05);
-        const frameBottom = frameTop.clone();
-        frameBottom.position.y = 2.18;
-        const frameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.12, 0.16), interiorWallMaterial);
-        frameLeft.position.set(x - 0.56, 2.68, 3.05);
-        const frameRight = frameLeft.clone();
-        frameRight.position.x = x + 0.56;
-        cabin.add(frameTop, frameBottom, frameLeft, frameRight);
-
-        const window = new THREE.Mesh(
-            new THREE.BoxGeometry(1, 1, 0.035),
-            new THREE.MeshPhysicalMaterial({ color: 0xa8c4c2, roughness: 0.12, transmission: 0.45, transparent: true, opacity: 0.68 })
-        );
-        window.position.set(x, 2.68, 3.075);
-        cabin.add(window);
-    }
-
-    const interiorLight = new THREE.PointLight(0xffd9a3, 0.9, 9);
-    interiorLight.position.set(0, 3.65, 0);
-    cabin.add(interiorLight);
-    cabin.userData.interiorLight = interiorLight;
-
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(6.7, 3.7, 4), materials.roof);
-    roof.position.y = 6.1;
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = true;
-    cabin.add(roof);
-
-    cabin.position.set(0, 0, -18);
-    scene.add(cabin);
-    cabin.userData.baseZ = -18;
-    cabin.userData.doorTarget = door.userData.resourceTarget;
-    scene.userData.cabin = cabin;
-    const doorCollider = { x: 0, z: -14.96, halfX: 0.8, halfZ: 0.12, active: true };
-    colliders.push(doorCollider);
-    cabin.userData.doorCollider = doorCollider;
-    colliders.push(
-        { x: 0, z: -21.09, halfX: 4.09, halfZ: 0.09 },
-        { x: -4.09, z: -18, halfX: 0.09, halfZ: 3.09 },
-        { x: 4.09, z: -18, halfX: 0.09, halfZ: 3.09 },
-        { x: -3.15, z: -14.91, halfX: 0.85, halfZ: 0.09 },
-        { x: 3.15, z: -14.91, halfX: 0.85, halfZ: 0.09 },
-        { x: -2.55, z: -14.91, halfX: 0.28, halfZ: 0.09 },
-        { x: 2.55, z: -14.91, halfX: 0.28, halfZ: 0.09 }
-    );
-}
-
 function createPond() {
     const water = new THREE.Mesh(
         new THREE.CircleGeometry(7, 32),
@@ -430,7 +313,7 @@ function createGrass() {
     for (let i = 0; i < 3300; i++) {
         const x = (Math.random() - 0.5) * 340;
         const z = (Math.random() - 0.5) * 340;
-        if ((Math.abs(x) < 5 && z > 8 && z < 40) || (Math.abs(x) < 12 && z < -10 && z > -26)) {
+        if (Math.abs(x) < 5 && z > 8 && z < 40) {
             dummy.position.set(x + 14, 0, z);
         } else {
             dummy.position.set(x, 0, z);
@@ -446,17 +329,15 @@ function createGrass() {
 
 function createWorld() {
     createGrass();
-    createCabin();
     createPond();
 
-    for (let i = 0; i < 190; i++) {
+    for (let i = 0; i < 250; i++) {
         let x;
         let z;
         do {
             x = (Math.random() - 0.5) * 320;
             z = (Math.random() - 0.5) * 320;
         } while (
-            (Math.abs(x) < 12 && z > -29 && z < -7) ||
             (Math.abs(x) < 8 && z > 3 && z < 34) ||
             (x > 14 && x < 36 && z > -4 && z < 20)
         );
@@ -487,15 +368,14 @@ function randomForestPosition() {
         const radius = 12 + Math.random() * 150;
         const x = Math.cos(angle) * radius;
         const z = Math.sin(angle) * radius;
-        const nearCabin = Math.hypot(x, z + 18) < 8;
         const nearPond = Math.hypot(x - 25, z - 8) < 10;
         const nearSpawn = Math.hypot(x, z - 9) < 8;
-        if (!nearCabin && !nearPond && !nearSpawn) return { x, z };
+        if (!nearPond && !nearSpawn) return { x, z };
     }
     return { x: (Math.random() - 0.5) * 100, z: (Math.random() - 0.5) * 100 };
 }
 
-function createPickup(type, x, z, subtype = 'log') {
+function createPickup(type, x, z, subtype = 'log', pickupAmount = 1) {
     const group = new THREE.Group();
     let amount = 1;
     const meshes = [];
@@ -556,7 +436,7 @@ function createPickup(type, x, z, subtype = 'log') {
         mesh.castShadow = true;
         group.add(mesh);
         meshes.push(mesh);
-        amount = 1;
+        amount = pickupAmount;
     } else {
         const stem = new THREE.Mesh(
             new THREE.ConeGeometry(0.24, 0.55, 5),
@@ -597,6 +477,68 @@ function createPickup(type, x, z, subtype = 'log') {
     resourceTargets.push(pickup);
 }
 
+function createBerryBush(x, z) {
+    const bush = new THREE.Group();
+    const foliage = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.58, 1),
+        materials.leaves[Math.floor(Math.random() * materials.leaves.length)]
+    );
+    foliage.position.y = 0.48;
+    foliage.scale.set(1.2, 0.8, 1);
+    foliage.castShadow = true;
+    bush.add(foliage);
+    const berries = [];
+    for (let i = 0; i < 5; i++) {
+        const berry = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), materials.berry);
+        const angle = i * Math.PI * 0.4;
+        berry.position.set(Math.cos(angle) * 0.42, 0.48 + (i % 2) * 0.2, Math.sin(angle) * 0.42);
+        bush.add(berry);
+        berries.push(berry);
+    }
+
+    bush.position.set(x, 0, z);
+    scene.add(bush);
+    const pickup = {
+        kind: 'pickup',
+        type: 'berries',
+        amount: 3,
+        x,
+        z,
+        node: bush,
+        group: bush,
+        meshes: [foliage, ...berries],
+        collected: false,
+        active: true
+    };
+    pickup.meshes.forEach(mesh => {
+        mesh.userData.resourceTarget = pickup;
+        interactiveMeshes.push(mesh);
+    });
+    pickups.push(pickup);
+    resourceTargets.push(pickup);
+}
+
+function registerAnimalTarget(animal, kind, meatAmount, health = 20) {
+    const target = {
+        kind,
+        animal,
+        health,
+        maxHealth: health,
+        meatAmount,
+        active: true,
+        defeated: false,
+        meatDropped: false
+    };
+    animal.userData.resourceTarget = target;
+    animal.traverse(mesh => {
+        if (mesh.isMesh) {
+            mesh.userData.resourceTarget = target;
+        }
+    });
+    interactiveMeshes.push(...animal.children.filter(child => child.isMesh));
+    return target;
+}
+
 function createPickups() {
     const woodObjects = [
         ...Array.from({ length: 8 }, () => 'log'),
@@ -612,9 +554,9 @@ function createPickups() {
         const point = randomForestPosition();
         createPickup('stone', point.x, point.z);
     }
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 24; i++) {
         const point = randomForestPosition();
-        createPickup('berries', point.x, point.z);
+        createBerryBush(point.x, point.z);
     }
     for (let i = 0; i < 18; i++) {
         const point = randomForestPosition();
@@ -798,6 +740,7 @@ function createDeer(x, z, hasAntlers = false) {
         kind: 'deer',
         health: 30,
         maxHealth: 30,
+        meatAmount: 4,
         active: true,
         defeated: false,
         meatDropped: false,
@@ -811,9 +754,9 @@ function createDeer(x, z, hasAntlers = false) {
     animal.traverse(mesh => {
         if (mesh.isMesh) {
             mesh.userData.resourceTarget = target;
-            interactiveMeshes.push(mesh);
         }
     });
+    interactiveMeshes.push(...animal.children.filter(child => child.isMesh));
     deer.push(target);
 }
 
@@ -933,11 +876,13 @@ function createWolf(x, z) {
 
     wolf.position.set(x, 0, z);
     scene.add(wolf);
-    wolves.push({
+    const wolfState = {
         node: wolf, x, z, targetX: x, targetZ: z, heading: Math.PI,
         nextDecision: elapsed + Math.random() * 4, phase: Math.random() * 6,
         kind: 'wolf', legs, body, headPivot, tailPivot, ears
-    });
+    };
+    wolves.push(wolfState);
+    registerAnimalTarget(wolf, 'wolf', 3).simulation = wolfState;
 }
 
 function createFox(x, z) {
@@ -1008,11 +953,13 @@ function createFox(x, z) {
 
     fox.position.set(x, 0, z);
     scene.add(fox);
-    foxes.push({
+    const foxState = {
         node: fox, x, z, targetX: x, targetZ: z, heading: Math.PI,
         nextDecision: elapsed + Math.random() * 5, phase: Math.random() * 6,
         kind: 'fox', legs, body, headPivot, tailPivot, ears
-    });
+    };
+    foxes.push(foxState);
+    registerAnimalTarget(fox, 'fox', 2).simulation = foxState;
 }
 
 function createRabbit(x, z) {
@@ -1076,11 +1023,13 @@ function createRabbit(x, z) {
 
     rabbit.position.set(x, 0, z);
     scene.add(rabbit);
-    rabbits.push({
+    const rabbitState = {
         node: rabbit, x, z, targetX: x, targetZ: z, heading: Math.PI,
         nextDecision: elapsed + Math.random() * 4, phase: Math.random() * 6,
         kind: 'rabbit', legs, body, headPivot, earPivots
-    });
+    };
+    rabbits.push(rabbitState);
+    registerAnimalTarget(rabbit, 'rabbit', 1).simulation = rabbitState;
 }
 
 function createBird(x, z) {
@@ -1134,29 +1083,32 @@ function createBird(x, z) {
 
     bird.position.set(x, 4 + Math.random() * 5, z);
     scene.add(bird);
-    birds.push({
+    const birdState = {
         node: bird, x, z, baseY: bird.position.y, heading: Math.random() * Math.PI * 2,
         phase: Math.random() * 6, wings
-    });
+    };
+    birds.push(birdState);
+    registerAnimalTarget(bird, 'bird', 1).simulation = birdState;
 }
 
 function populateWildlife() {
-    createDeer(-35, -22, true);
-    createDeer(42, -34);
-    createDeer(-45, 36, true);
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 8; i++) {
         const point = randomForestPosition();
-        createWolf(point.x, point.z);
+        createDeer(point.x, point.z, i % 3 === 0);
     }
     for (let i = 0; i < 7; i++) {
         const point = randomForestPosition();
-        createFox(point.x, point.z);
+        createWolf(point.x, point.z);
     }
     for (let i = 0; i < 10; i++) {
         const point = randomForestPosition();
+        createFox(point.x, point.z);
+    }
+    for (let i = 0; i < 16; i++) {
+        const point = randomForestPosition();
         createRabbit(point.x, point.z);
     }
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
         const point = randomForestPosition();
         createBird(point.x, point.z);
     }
@@ -1271,6 +1223,27 @@ function playTone(frequency = 520) {
     oscillator.stop(audioContext.currentTime + 0.13);
 }
 
+function playFireCrackle() {
+    if (!audioContext || !settings.soundEnabled) return;
+    const now = audioContext.currentTime;
+    const source = audioContext.createBufferSource();
+    const buffer = audioContext.createBuffer(1, Math.floor(audioContext.sampleRate * 0.09), audioContext.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.12;
+    source.buffer = buffer;
+    const filter = audioContext.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 1200;
+    const gain = audioContext.createGain();
+    gain.gain.setValueAtTime(0.018, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioContext.destination);
+    source.start(now);
+    source.stop(now + 0.09);
+}
+
 const rainCount = 500;
 const rainPositions = new Float32Array(rainCount * 2 * 3);
 const rainGeometry = new THREE.BufferGeometry();
@@ -1281,9 +1254,7 @@ rainLines.visible = false;
 scene.add(rainLines);
 
 function updateRain(delta, isRaining) {
-    const insideCabin = Math.abs(camera.position.x) < 3.75 &&
-        camera.position.z > -21 && camera.position.z < -15;
-    rainLines.visible = isRaining && !insideCabin;
+    rainLines.visible = isRaining;
     if (!isRaining) return;
 
     for (let i = 0; i < rainCount; i++) {
@@ -1421,7 +1392,7 @@ function createHeldTools() {
     toolAssembly.userData.axe = axe;
     toolAssembly.userData.pickaxe = pickaxe;
     toolAssembly.userData.flashlight = flashlight;
-    toolAssembly.position.set(0.48, -0.43, -0.78);
+    toolAssembly.position.set(0.38, -0.36, -0.78);
     toolAssembly.rotation.set(-0.35, -0.13, -0.12);
     toolAssembly.scale.setScalar(0.84);
     toolAssembly.visible = false;
@@ -1453,10 +1424,10 @@ function updateInteractionHint() {
 
     if (lookedAtTarget?.kind === 'tree') {
         const hits = lookedAtTarget.maxHealth - lookedAtTarget.health;
-        hint.textContent = `Press E to chop tree with axe (${hits}/${lookedAtTarget.maxHealth} hits).`;
+        hint.textContent = `Select axe (1) and press E to chop (${hits}/${lookedAtTarget.maxHealth} hits).`;
     } else if (lookedAtTarget?.kind === 'rock') {
         const hits = lookedAtTarget.maxHealth - lookedAtTarget.health;
-        hint.textContent = `Press E to mine ${lookedAtTarget.size} rock with pickaxe (${hits}/${lookedAtTarget.maxHealth} hits).`;
+        hint.textContent = `Select pickaxe (2) and press E to mine (${hits}/${lookedAtTarget.maxHealth} hits).`;
     } else if (lookedAtTarget?.kind === 'pickup') {
         const pickup = lookedAtTarget;
         if (pickup.type === 'wood') {
@@ -1467,14 +1438,16 @@ function updateInteractionHint() {
         } else if (pickup.type === 'flint') {
             hint.textContent = 'Press E to collect flint (+1).';
         } else if (pickup.type === 'meat') {
-            hint.textContent = 'Press E to collect meat (+1).';
+            hint.textContent = `Press E to collect raw meat (+${pickup.amount}).`;
+        } else if (pickup.type === 'berries') {
+            hint.textContent = `Press E to collect berries (+${pickup.amount}).`;
         } else {
-            hint.textContent = 'Press E to collect berries.';
+            hint.textContent = 'Press E to collect supplies.';
         }
-    } else if (lookedAtTarget?.kind === 'door') {
-        hint.textContent = `Press E to ${cabinDoorOpen ? 'close' : 'open'} cabin door.`;
-    } else if (lookedAtTarget?.kind === 'deer') {
-        hint.textContent = `Press E to attack deer — Health ${lookedAtTarget.health}/${lookedAtTarget.maxHealth}.`;
+    } else if (lookedAtTarget?.kind === 'campfire') {
+        hint.textContent = 'Press E to cook raw meat at the campfire.';
+    } else if (['deer', 'wolf', 'fox', 'rabbit', 'bird'].includes(lookedAtTarget?.kind)) {
+        hint.textContent = `Select axe (1) and press E to scare off or hunt ${lookedAtTarget.kind} (${lookedAtTarget.health} health).`;
     } else if (pondDistance < 8) {
         hint.textContent = 'Press E to fill your water supply at the stream.';
     } else {
@@ -1505,7 +1478,7 @@ function playToolSound(kind, breaking = false) {
 function updateToolSwing(delta) {
     if (!toolAssembly) return;
     const hasFlashlight = inventory.flashlight > 0;
-    toolAssembly.visible = gameStarted && selectedSlot <= 2;
+    toolAssembly.visible = gameStarted && (selectedSlot <= 1 || (selectedSlot === 2 && hasFlashlight));
     toolAssembly.userData.axe.visible = selectedSlot === 0;
     toolAssembly.userData.pickaxe.visible = selectedSlot === 1;
     toolAssembly.userData.flashlight.visible = selectedSlot === 2 && hasFlashlight;
@@ -1524,6 +1497,10 @@ function updateToolSwing(delta) {
 
 function damageResource(target) {
     if (!target?.active || (target.kind !== 'tree' && target.kind !== 'rock')) return;
+    if ((target.kind === 'tree' && selectedSlot !== 0) || (target.kind === 'rock' && selectedSlot !== 1)) {
+        showToast(target.kind === 'tree' ? 'Select the axe (slot 1)' : 'Select the pickaxe (slot 2)');
+        return;
+    }
     swingProgress = 0;
     playToolSound(target.kind);
     target.health--;
@@ -1571,7 +1548,7 @@ function collectTarget(target) {
             : target.type === 'flint'
                 ? '1 flint'
                 : target.type === 'meat'
-                    ? '1 meat'
+                    ? `${target.amount} raw meat`
                     : `${target.amount} berries`;
     showToast(`Collected ${label}`);
     playTone(target.type === 'stone' ? 350 : 540);
@@ -1579,38 +1556,59 @@ function collectTarget(target) {
     return true;
 }
 
-function damageDeer(deerTarget) {
-    if (!deerTarget?.active || deerTarget.defeated) return;
-    deerTarget.health = Math.max(0, deerTarget.health - 10);
+function damageAnimal(target) {
+    if (!target?.active || target.defeated) return;
+    if (selectedSlot !== 0) {
+        showToast('Select the axe (slot 1)');
+        return;
+    }
+    target.health = Math.max(0, target.health - 10);
     swingProgress = 0;
     playToolSound('wood');
-    if (deerTarget.health <= 0) {
-        deerTarget.defeated = true;
-        deerTarget.active = false;
-        deerTarget.animal.rotation.z = -Math.PI * 0.35;
-        showToast('Deer defeated — meat collected nearby');
-        if (!deerTarget.meatDropped) {
-            deerTarget.meatDropped = true;
-            createPickup('meat', deerTarget.x, deerTarget.z);
+    if (target.kind === 'deer' && target.health > 0) {
+        const awayX = target.x - player.x;
+        const awayZ = target.z - player.z;
+        const length = Math.max(0.01, Math.hypot(awayX, awayZ));
+        target.targetX = THREE.MathUtils.clamp(target.x + awayX / length * 18, -195, 195);
+        target.targetZ = THREE.MathUtils.clamp(target.z + awayZ / length * 18, -195, 195);
+        target.nextDecision = elapsed + 4;
+        target.fleeing = true;
+    } else if (target.simulation && target.health > 0) {
+        const state = target.simulation;
+        const awayX = state.x - player.x;
+        const awayZ = state.z - player.z;
+        const length = Math.max(0.01, Math.hypot(awayX, awayZ));
+        state.targetX = THREE.MathUtils.clamp(state.x + awayX / length * 18, -195, 195);
+        state.targetZ = THREE.MathUtils.clamp(state.z + awayZ / length * 18, -195, 195);
+        state.nextDecision = elapsed + 4;
+        state.fleeing = true;
+    }
+    if (target.health <= 0) {
+        target.defeated = true;
+        target.active = false;
+        target.animal.visible = false;
+        if (!target.meatDropped) {
+            target.meatDropped = true;
+            const x = target.kind === 'deer' ? target.x : target.animal.position.x;
+            const z = target.kind === 'deer' ? target.z : target.animal.position.z;
+            createPickup('meat', x, z, 'raw', target.meatAmount);
         }
+        showToast('Animal defeated — raw meat dropped nearby');
     } else {
-        showToast(`Deer health ${deerTarget.health}/${deerTarget.maxHealth}`);
+        showToast(`${target.kind} health ${target.health}/${target.maxHealth}`);
     }
 }
 
 function collectNearby() {
     if (lookedAtTarget?.active && lookedAtDistance <= 4.5) {
-        if (lookedAtTarget.kind === 'door') {
-            cabinDoorOpen = !cabinDoorOpen;
-            cabinDoorProgress = cabinDoorOpen ? 0 : 1;
-            const cabin = scene.userData.cabin;
-            if (cabin?.userData.doorCollider) cabin.userData.doorCollider.active = !cabinDoorOpen;
-            playTone(cabinDoorOpen ? 260 : 210);
-            showToast(cabinDoorOpen ? 'Cabin door opened' : 'Cabin door closed');
+        if (lookedAtTarget.kind === 'campfire') {
+            cookingPanelOpen = true;
+            document.querySelector('#cooking-panel').hidden = false;
+            document.exitPointerLock();
             return;
         }
-        if (lookedAtTarget.kind === 'deer') {
-            damageDeer(lookedAtTarget);
+        if (['deer', 'wolf', 'fox', 'rabbit', 'bird'].includes(lookedAtTarget.kind)) {
+            damageAnimal(lookedAtTarget);
             return;
         }
         if (lookedAtTarget.kind === 'tree' || lookedAtTarget.kind === 'rock') {
@@ -1644,37 +1642,57 @@ function updateHud() {
     for (const name of ['wood', 'stone', 'berries', 'water', 'flint', 'meat', 'flashlight']) {
         document.querySelector(`#${name === 'berries' ? 'berry' : name}-count`).textContent = String(inventory[name]);
     }
-    document.querySelector('#eat-button').disabled = inventory.berries === 0 || survival.hunger >= 100;
-    document.querySelector('#eat-meat-button').disabled = inventory.meat === 0 || survival.health >= 100;
+    document.querySelector('#cooked-meat-count').textContent = String(inventory.cookedMeat);
+    document.querySelector('#eat-button').disabled = inventory.berries === 0 ||
+        (survival.hunger >= 100 && survival.health >= 100 && survival.stamina >= 100);
+    document.querySelector('#eat-meat-button').disabled = inventory.cookedMeat === 0 ||
+        (survival.hunger >= 100 && survival.health >= 100 && survival.stamina >= 100);
     document.querySelector('#drink-button').disabled = inventory.water === 0 || survival.thirst >= 100;
-    document.querySelector('#craft-button').disabled = inventory.wood < 4 || inventory.stone < 3;
-    document.querySelector('#craft-flashlight-button').disabled = inventory.flint < 2 || inventory.wood < 1 || inventory.flashlight > 0;
+    document.querySelector('#craft-button').disabled =
+        inventory.wood < 5 || inventory.stone < 3 || inventory.flint < 1 || Boolean(campfire);
+    document.querySelector('#craft-flashlight-button').disabled =
+        inventory.flint < 2 || inventory.wood < 1 || inventory.flashlight > 0;
+    document.querySelector('#cook-meat-button').disabled = inventory.meat === 0;
+    document.querySelector('#slot-flashlight').textContent = inventory.flashlight > 0 ? 'FL' : '--';
     document.querySelector('#slot-flashlight-qty').textContent = inventory.flashlight > 0 ? '1' : '';
-    document.querySelector('#slot-meat').textContent = inventory.meat > 0 ? 'MEAT' : '--';
-    document.querySelector('#slot-meat-qty').textContent = inventory.meat > 0 ? String(inventory.meat) : '';
-    document.querySelector('#slot-berries').textContent = inventory.berries > 0 ? 'BERRY' : '--';
-    document.querySelector('#slot-berries-qty').textContent = inventory.berries > 0 ? String(inventory.berries) : '';
     document.querySelectorAll('.hotbar-slot').forEach((slot, index) => {
         slot.classList.toggle('selected', index === selectedSlot);
-        slot.disabled = index === 2 && inventory.flashlight === 0;
-        if (index === 3) slot.disabled = inventory.meat === 0;
-        if (index === 4) slot.disabled = inventory.berries === 0;
+        slot.disabled = index === 2 ? inventory.flashlight === 0 : index === 3;
     });
 }
 
 function eatBerries() {
-    if (inventory.berries < 1 || survival.hunger >= 100) return;
+    if (inventory.berries < 1 ||
+        (survival.hunger >= 100 && survival.health >= 100 && survival.stamina >= 100)) return;
     inventory.berries--;
-    survival.hunger = Math.min(100, survival.hunger + 28);
+    survival.hunger = Math.min(100, survival.hunger + 20);
+    survival.health = Math.min(100, survival.health + 5);
+    survival.stamina = Math.min(100, survival.stamina + 12);
     showToast('You ate a handful of berries');
     updateHud();
 }
 
 function eatMeat() {
-    if (inventory.meat < 1 || survival.health >= 100) return;
+    if (inventory.cookedMeat < 1 ||
+        (survival.hunger >= 100 && survival.health >= 100 && survival.stamina >= 100)) return;
+    inventory.cookedMeat--;
+    survival.hunger = Math.min(100, survival.hunger + 42);
+    survival.health = Math.min(100, survival.health + 24);
+    survival.stamina = Math.min(100, survival.stamina + 30);
+    showToast('You ate cooked meat and recovered');
+    updateHud();
+}
+
+function cookMeat() {
+    if (inventory.meat < 1) {
+        showToast('You need raw meat to cook');
+        return;
+    }
     inventory.meat--;
-    survival.health = Math.min(100, survival.health + 35);
-    showToast('You ate cooked-style meat and restored health');
+    inventory.cookedMeat++;
+    playTone(620);
+    playFireCrackle();
+    showToast('Cooked 1 meat');
     updateHud();
 }
 
@@ -1705,8 +1723,8 @@ function drinkWater() {
 }
 
 function craftCampfire() {
-    if (inventory.wood < 4 || inventory.stone < 3) {
-        showToast('You need 4 wood and 3 stones');
+    if (inventory.wood < 5 || inventory.stone < 3 || inventory.flint < 1) {
+        showToast('Campfire requires 5 wood, 3 stone and 1 flint');
         return;
     }
     if (campfire) {
@@ -1714,12 +1732,27 @@ function craftCampfire() {
         return;
     }
 
-    inventory.wood -= 4;
-    inventory.stone -= 3;
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);
     const x = player.x + forwardX * 2.8;
     const z = player.z + forwardZ * 2.8;
+    const nearPond = Math.hypot(x - 25, z - 8) < 8;
+    const blocked = colliders.some(collider => {
+        if (collider.active === false) return false;
+        if (collider.halfX !== undefined) {
+            return Math.abs(x - collider.x) < collider.halfX + 0.8 &&
+                Math.abs(z - collider.z) < collider.halfZ + 0.8;
+        }
+        return Math.hypot(x - collider.x, z - collider.z) < collider.radius + 0.8;
+    });
+    if (nearPond || blocked) {
+        showToast('Choose a clear, dry patch of ground to place the campfire');
+        return;
+    }
+
+    inventory.wood -= 5;
+    inventory.stone -= 3;
+    inventory.flint -= 1;
     campfire = new THREE.Group();
 
     for (let i = 0; i < 3; i++) {
@@ -1740,15 +1773,33 @@ function craftCampfire() {
     flame.name = 'flame';
     flame.position.y = 0.66;
     campfire.add(flame);
+    const innerFlame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.18, 0.55, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffd26a })
+    );
+    innerFlame.name = 'inner-flame';
+    innerFlame.position.y = 0.47;
+    campfire.add(innerFlame);
 
     const ember = new THREE.PointLight(0xff8133, 1.8, 13);
     ember.position.y = 1.15;
     campfire.add(ember);
+    campfireTarget = { kind: 'campfire', active: true, node: campfire };
+    campfire.traverse(mesh => {
+        if (mesh.isMesh) {
+            mesh.userData.resourceTarget = campfireTarget;
+            interactiveMeshes.push(mesh);
+        }
+    });
     campfire.position.set(x, 0, z);
     scene.add(campfire);
     campfireLight = ember;
+    lastFireSound = elapsed - 4;
+    campfireCollider = { x, z, radius: 0.75, active: true };
+    colliders.push(campfireCollider);
     showToast('Campfire crafted — keep warm nearby');
     playTone(430);
+    playFireCrackle();
     updateHud();
 }
 
@@ -1897,8 +1948,15 @@ function restoreHarvestables() {
 }
 
 function updateSmallAnimal(animal, delta, speed, hostile) {
+    if (animal.node.userData.resourceTarget?.defeated) return;
+    if (animal.fleeing && elapsed < animal.nextDecision) {
+        speed *= 2.2;
+    } else if (animal.fleeing) {
+        animal.fleeing = false;
+        animal.nextDecision = elapsed;
+    }
     const playerDistance = Math.hypot(player.x - animal.x, player.z - animal.z);
-    if (hostile && gameStarted && playerDistance < 18) {
+    if (hostile && gameStarted && playerDistance < 18 && !animal.fleeing) {
         animal.targetX = player.x;
         animal.targetZ = player.z;
         if (playerDistance < 1.25) {
@@ -1949,11 +2007,6 @@ function updateSmallAnimal(animal, delta, speed, hostile) {
 }
 
 function updateWorld(delta, isRaining) {
-    const cabin = scene.userData.cabin;
-    if (cabin?.userData.door) {
-        cabinDoorProgress = THREE.MathUtils.damp(cabinDoorProgress, cabinDoorOpen ? 1 : 0, 7, delta);
-        cabin.userData.door.rotation.y = -cabinDoorProgress * Math.PI * 0.5;
-    }
     for (const { tree, phase, target } of swayingTrees) {
         if (target.state === 'standing') {
             tree.rotation.z = Math.sin(elapsed * 0.55 + phase) * (isRaining ? 0.025 : 0.012);
@@ -1964,16 +2017,8 @@ function updateWorld(delta, isRaining) {
     }
     for (const animal of deer) {
         if (animal.defeated) continue;
-        const playerDistance = Math.hypot(player.x - animal.x, player.z - animal.z);
-        if (gameStarted && playerDistance < 11) {
-            const awayX = animal.x - player.x;
-            const awayZ = animal.z - player.z;
-            const length = Math.max(0.01, Math.hypot(awayX, awayZ));
-            animal.targetX = THREE.MathUtils.clamp(animal.x + awayX / length * 18, -105, 105);
-            animal.targetZ = THREE.MathUtils.clamp(animal.z + awayZ / length * 18, -105, 105);
-            animal.nextDecision = elapsed + 1.4;
-            animal.fleeing = true;
-        } else if (elapsed >= animal.nextDecision) {
+        if (animal.fleeing && elapsed >= animal.nextDecision) animal.fleeing = false;
+        if (!animal.fleeing && elapsed >= animal.nextDecision) {
             animal.fleeing = false;
             if (Math.random() < 0.64) {
                 const angle = Math.random() * Math.PI * 2;
@@ -2017,6 +2062,7 @@ function updateWorld(delta, isRaining) {
     for (const animal of foxes) updateSmallAnimal(animal, delta, 2.8, false);
     for (const animal of rabbits) updateSmallAnimal(animal, delta, 3.5, false);
     for (const bird of birds) {
+        if (bird.node.userData.resourceTarget?.defeated) continue;
         bird.heading += delta * 0.16;
         bird.x += Math.cos(bird.heading) * delta * 2.1;
         bird.z += Math.sin(bird.heading) * delta * 2.1;
@@ -2055,7 +2101,8 @@ function updateWorld(delta, isRaining) {
                 target.breakingTime = null;
                 addRockFragments(target);
                 inventory.stone += target.reward;
-                showToast(`Rock mined — collected ${target.reward} stone`);
+                inventory.flint += 2;
+                showToast(`Rock mined — collected ${target.reward} stone and 2 flint`);
                 updateHud();
             }
         }
@@ -2064,7 +2111,14 @@ function updateWorld(delta, isRaining) {
     if (campfire) {
         const flame = campfire.getObjectByName('flame');
         flame.scale.y = 0.88 + Math.sin(elapsed * 8) * 0.16;
+        const innerFlame = campfire.getObjectByName('inner-flame');
+        innerFlame.scale.y = 0.78 + Math.sin(elapsed * 10 + 1) * 0.14;
         campfireLight.intensity = 1.5 + Math.sin(elapsed * 12) * 0.35;
+        if (Math.hypot(player.x - campfire.position.x, player.z - campfire.position.z) < 8 &&
+            elapsed - lastFireSound >= 4) {
+            lastFireSound = elapsed;
+            playFireCrackle();
+        }
     }
     updateRain(delta, isRaining);
 }
@@ -2094,6 +2148,8 @@ function startGame() {
 
 function returnToMenu() {
     gameStarted = false;
+    cookingPanelOpen = false;
+    document.querySelector('#cooking-panel').hidden = true;
     hideDayAnnouncement();
     keys.clear();
     lookedAtTarget = null;
@@ -2113,22 +2169,34 @@ function returnToMenu() {
     survival.stamina = 100;
     selectedSlot = 0;
     flashlightOn = false;
-    cabinDoorOpen = false;
-    cabinDoorProgress = 0;
     for (const name of Object.keys(inventory)) inventory[name] = 0;
-    inventory.flashlight = 1;
     restoreHarvestables();
     for (const animal of deer) {
         animal.defeated = false;
         animal.active = true;
         animal.health = animal.maxHealth;
+        animal.meatDropped = false;
         animal.animal.rotation.z = 0;
         animal.animal.visible = true;
     }
+    for (const group of [wolves, foxes, rabbits, birds]) {
+        for (const animal of group) {
+            const target = animal.node.userData.resourceTarget;
+            target.active = true;
+            target.defeated = false;
+            target.meatDropped = false;
+            target.health = target.maxHealth;
+            animal.node.visible = true;
+        }
+    }
     if (campfire) {
+        campfireTarget.active = false;
+        campfireCollider.active = false;
         scene.remove(campfire);
         campfire = null;
         campfireLight = null;
+        campfireTarget = null;
+        campfireCollider = null;
     }
     camera.position.set(player.x, player.eyeHeight, player.z);
     updateHud();
@@ -2164,6 +2232,12 @@ document.querySelector('#eat-meat-button').addEventListener('click', eatMeat);
 document.querySelector('#drink-button').addEventListener('click', drinkWater);
 document.querySelector('#craft-button').addEventListener('click', craftCampfire);
 document.querySelector('#craft-flashlight-button').addEventListener('click', craftFlashlight);
+document.querySelector('#cook-meat-button').addEventListener('click', cookMeat);
+document.querySelector('#close-cooking-button').addEventListener('click', () => {
+    cookingPanelOpen = false;
+    document.querySelector('#cooking-panel').hidden = true;
+    requestPointerLock();
+});
 
 document.querySelector('#settings-button').addEventListener('click', () => {
     settingsPanel.hidden = false;
@@ -2204,6 +2278,13 @@ document.addEventListener('keydown', event => {
         }
     }
 
+    if (event.code === 'Escape' && cookingPanelOpen) {
+        cookingPanelOpen = false;
+        document.querySelector('#cooking-panel').hidden = true;
+        requestPointerLock();
+        return;
+    }
+
     if (event.code === 'Escape') {
         settingsPanel.hidden = true;
         instructionsPanel.hidden = true;
@@ -2213,18 +2294,14 @@ document.addEventListener('keydown', event => {
     if (event.code === 'Space') event.preventDefault();
     keys.add(event.code);
     if (event.code === 'KeyE' && !event.repeat) collectNearby();
-    if (/^Digit[1-5]$/.test(event.code) && !event.repeat) {
+    if (/^Digit[1-4]$/.test(event.code) && !event.repeat) {
         const slot = Number(event.code.slice(-1)) - 1;
         if (slot === 2 && inventory.flashlight === 0) {
             showToast('Craft a flashlight first');
             return;
         }
-        if (slot === 3 && inventory.meat === 0) {
-            showToast('Slot 4 is available for collected meat');
-            return;
-        }
-        if (slot === 4 && inventory.berries === 0) {
-            showToast('Collect berries first');
+        if (slot === 3) {
+            showToast('Slot 4 is empty');
             return;
         }
         selectedSlot = slot;
@@ -2233,8 +2310,6 @@ document.addEventListener('keydown', event => {
     if (event.code === 'KeyF' && !event.repeat && selectedSlot === 2 && inventory.flashlight > 0) {
         flashlightOn = !flashlightOn;
         showToast(`Flashlight ${flashlightOn ? 'on' : 'off'}`);
-    } else if (event.code === 'KeyF' && !event.repeat && selectedSlot === 4) {
-        eatBerries();
     }
 });
 
@@ -2250,7 +2325,7 @@ document.addEventListener('mousemove', event => {
 
 document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === renderer.domElement;
-    if (gameStarted && !locked) {
+    if (gameStarted && !locked && !cookingPanelOpen) {
         keys.clear();
         pauseScreen.hidden = false;
     } else if (locked) {
@@ -2277,14 +2352,7 @@ document.querySelectorAll('.hotbar-slot').forEach(slot => {
             showToast('Craft a flashlight first');
             return;
         }
-        if (index === 3 && inventory.meat === 0) {
-            showToast('Slot 4 is available for collected meat');
-            return;
-        }
-        if (index === 4 && inventory.berries === 0) {
-            showToast('Collect berries first');
-            return;
-        }
+        if (index > 2) return;
         selectedSlot = index;
         updateHud();
     });
