@@ -13,6 +13,8 @@ const playButton = document.querySelector('#play-button');
 const sensitivityInput = document.querySelector('#sensitivity');
 const soundToggle = document.querySelector('#sound-toggle');
 const toast = document.querySelector('#toast');
+const backpackMenu = document.querySelector('#backpack-menu');
+const taskMenu = document.querySelector('#task-menu');
 
 const scene = new THREE.Scene();
 const dayColor = new THREE.Color(0x9ab8bd);
@@ -75,7 +77,8 @@ let swingProgress = 1;
 let lookedAtTarget = null;
 let lookedAtDistance = Infinity;
 let selectedSlot = 0;
-let cookingPanelOpen = false;
+let openMenu = null;
+let canCookAtCampfire = false;
 let flashlightOn = false;
 let flashlightLight;
 const interactionRaycaster = new THREE.Raycaster();
@@ -1602,9 +1605,7 @@ function damageAnimal(target) {
 function collectNearby() {
     if (lookedAtTarget?.active && lookedAtDistance <= 4.5) {
         if (lookedAtTarget.kind === 'campfire') {
-            cookingPanelOpen = true;
-            document.querySelector('#cooking-panel').hidden = false;
-            document.exitPointerLock();
+            openBackpack('crafting', true);
             return;
         }
         if (['deer', 'wolf', 'fox', 'rabbit', 'bird'].includes(lookedAtTarget.kind)) {
@@ -1652,12 +1653,23 @@ function updateHud() {
         inventory.wood < 5 || inventory.stone < 3 || inventory.flint < 1 || Boolean(campfire);
     document.querySelector('#craft-flashlight-button').disabled =
         inventory.flint < 2 || inventory.wood < 1 || inventory.flashlight > 0;
-    document.querySelector('#cook-meat-button').disabled = inventory.meat === 0;
+    document.querySelector('#cook-meat-button').disabled = inventory.meat === 0 || !canCookAtCampfire;
+    document.querySelector('#crafting-hint').textContent = canCookAtCampfire
+        ? 'You are at the campfire. Cook your raw meat here.'
+        : 'Interact with a campfire to cook meat.';
+    document.querySelector('#equipment-flashlight-state').textContent =
+        inventory.flashlight > 0 ? 'Ready to use' : 'Craft to unlock';
     document.querySelector('#slot-flashlight').textContent = inventory.flashlight > 0 ? 'FL' : '--';
     document.querySelector('#slot-flashlight-qty').textContent = inventory.flashlight > 0 ? '1' : '';
     document.querySelectorAll('.hotbar-slot').forEach((slot, index) => {
         slot.classList.toggle('selected', index === selectedSlot);
         slot.disabled = index === 2 ? inventory.flashlight === 0 : index === 3;
+    });
+    document.querySelectorAll('.equipment-option').forEach((option, index) => {
+        option.classList.toggle('selected', index === selectedSlot);
+        option.disabled = index === 2
+            ? inventory.flashlight === 0
+            : index === 3;
     });
 }
 
@@ -2123,6 +2135,56 @@ function updateWorld(delta, isRaining) {
     updateRain(delta, isRaining);
 }
 
+function showGameMenu(menu) {
+    openMenu = menu;
+    backpackMenu.hidden = menu !== 'backpack';
+    taskMenu.hidden = menu !== 'tasks';
+    keys.clear();
+    if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function openBackpack(tab = 'inventory', atCampfire = false) {
+    canCookAtCampfire = atCampfire;
+    showGameMenu('backpack');
+    document.querySelectorAll('[data-backpack-tab]').forEach(button => {
+        const selected = button.dataset.backpackTab === tab;
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-selected', String(selected));
+    });
+    document.querySelectorAll('[data-backpack-section]').forEach(section => {
+        section.hidden = section.dataset.backpackSection !== tab;
+    });
+    updateHud();
+}
+
+function openTaskMenu() {
+    canCookAtCampfire = false;
+    showGameMenu('tasks');
+}
+
+function closeGameMenu() {
+    if (!openMenu) return;
+    openMenu = null;
+    canCookAtCampfire = false;
+    backpackMenu.hidden = true;
+    taskMenu.hidden = true;
+    keys.clear();
+    if (gameStarted) requestPointerLock();
+}
+
+function selectEquipmentSlot(index) {
+    if (index === 2 && inventory.flashlight === 0) {
+        showToast('Craft a flashlight first');
+        return;
+    }
+    if (index === 3) {
+        showToast('Slot 4 is empty');
+        return;
+    }
+    selectedSlot = index;
+    updateHud();
+}
+
 function requestPointerLock() {
     if (!renderer.domElement.requestPointerLock) return;
     const result = renderer.domElement.requestPointerLock();
@@ -2148,8 +2210,10 @@ function startGame() {
 
 function returnToMenu() {
     gameStarted = false;
-    cookingPanelOpen = false;
-    document.querySelector('#cooking-panel').hidden = true;
+    openMenu = null;
+    canCookAtCampfire = false;
+    backpackMenu.hidden = true;
+    taskMenu.hidden = true;
     hideDayAnnouncement();
     keys.clear();
     lookedAtTarget = null;
@@ -2233,10 +2297,26 @@ document.querySelector('#drink-button').addEventListener('click', drinkWater);
 document.querySelector('#craft-button').addEventListener('click', craftCampfire);
 document.querySelector('#craft-flashlight-button').addEventListener('click', craftFlashlight);
 document.querySelector('#cook-meat-button').addEventListener('click', cookMeat);
-document.querySelector('#close-cooking-button').addEventListener('click', () => {
-    cookingPanelOpen = false;
-    document.querySelector('#cooking-panel').hidden = true;
-    requestPointerLock();
+document.querySelectorAll('[data-close-menu]').forEach(button => {
+    button.addEventListener('click', closeGameMenu);
+});
+document.querySelectorAll('[data-backpack-tab]').forEach(button => {
+    button.addEventListener('click', () => {
+        const tab = button.dataset.backpackTab;
+        document.querySelectorAll('[data-backpack-tab]').forEach(tabButton => {
+            const selected = tabButton === button;
+            tabButton.classList.toggle('selected', selected);
+            tabButton.setAttribute('aria-selected', String(selected));
+        });
+        document.querySelectorAll('[data-backpack-section]').forEach(section => {
+            section.hidden = section.dataset.backpackSection !== tab;
+        });
+    });
+});
+document.querySelectorAll('.equipment-option').forEach(option => {
+    option.addEventListener('click', () => {
+        selectEquipmentSlot(Number(option.dataset.equipmentSlot));
+    });
 });
 
 document.querySelector('#settings-button').addEventListener('click', () => {
@@ -2278,10 +2358,8 @@ document.addEventListener('keydown', event => {
         }
     }
 
-    if (event.code === 'Escape' && cookingPanelOpen) {
-        cookingPanelOpen = false;
-        document.querySelector('#cooking-panel').hidden = true;
-        requestPointerLock();
+    if (event.code === 'Escape' && openMenu) {
+        closeGameMenu();
         return;
     }
 
@@ -2291,21 +2369,23 @@ document.addEventListener('keydown', event => {
     }
 
     if (!gameStarted || settingsPanel.hidden === false || instructionsPanel.hidden === false) return;
+    if (event.code === 'KeyI' && !event.repeat) {
+        if (openMenu === 'backpack') closeGameMenu();
+        else openBackpack();
+        return;
+    }
+    if (event.code === 'KeyJ' && !event.repeat) {
+        if (openMenu === 'tasks') closeGameMenu();
+        else openTaskMenu();
+        return;
+    }
+    if (openMenu) return;
     if (event.code === 'Space') event.preventDefault();
     keys.add(event.code);
     if (event.code === 'KeyE' && !event.repeat) collectNearby();
     if (/^Digit[1-4]$/.test(event.code) && !event.repeat) {
         const slot = Number(event.code.slice(-1)) - 1;
-        if (slot === 2 && inventory.flashlight === 0) {
-            showToast('Craft a flashlight first');
-            return;
-        }
-        if (slot === 3) {
-            showToast('Slot 4 is empty');
-            return;
-        }
-        selectedSlot = slot;
-        updateHud();
+        selectEquipmentSlot(slot);
     }
     if (event.code === 'KeyF' && !event.repeat && selectedSlot === 2 && inventory.flashlight > 0) {
         flashlightOn = !flashlightOn;
@@ -2325,7 +2405,7 @@ document.addEventListener('mousemove', event => {
 
 document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === renderer.domElement;
-    if (gameStarted && !locked && !cookingPanelOpen) {
+    if (gameStarted && !locked && !openMenu) {
         keys.clear();
         pauseScreen.hidden = false;
     } else if (locked) {
