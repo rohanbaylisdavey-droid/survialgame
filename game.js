@@ -3,6 +3,11 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 const gameRoot = document.querySelector('#game');
 const mainMenu = document.querySelector('#main-menu');
 const pauseScreen = document.querySelector('#pause-screen');
+const worldMap = document.querySelector('#world-map');
+const mapCanvas = document.querySelector('#map-canvas');
+const mapContext = mapCanvas.getContext('2d');
+const compassRose = document.querySelector('#compass-rose');
+const continueButton = document.querySelector('#continue-button');
 const hud = document.querySelector('#game-hud');
 const dayAnnouncement = document.querySelector('#day-announcement');
 const dayAnnouncementDay = document.querySelector('#day-announcement-day');
@@ -40,8 +45,15 @@ const clock = new THREE.Clock();
 const DAY_DURATION = 210;
 const NIGHT_DURATION = 120;
 const LIGHT_TRANSITION_DURATION = 18;
+const SAVE_KEY = 'forest-survival-save-v1';
+const SAVE_VERSION = 1;
+const WORLD_SEED_MAX = 2147483647;
+const MAP_WORLD_RADIUS = 210;
+const MAP_CELL_SIZE = 4;
+const MAP_GRID_SIZE = MAP_WORLD_RADIUS * 2 / MAP_CELL_SIZE;
 const keys = new Set();
 const pickups = [];
+const mapFeatures = [];
 const interactiveMeshes = [];
 const resourceTargets = [];
 const colliders = [];
@@ -102,6 +114,11 @@ let buildPreviewPlacement = null;
 let nextBuildingId = 0;
 let deerGroups = [];
 let wolfPacks = [];
+let worldSeed = 0;
+let basePickupCount = 0;
+let exploredMap = new Uint8Array(MAP_GRID_SIZE * MAP_GRID_SIZE);
+let lastExploredAt = 0;
+let lastSaveError = '';
 let flashlightOn = false;
 let flashlightLight;
 const interactionRaycaster = new THREE.Raycaster();
@@ -249,6 +266,7 @@ function createRock(x, z, scale = 1) {
     rock.receiveShadow = true;
     scene.add(rock);
     colliders.push({ x, z, radius: 0.9 * scale, active: true });
+    mapFeatures.push({ kind: 'rock', x, z });
 }
 
 function createMineableRock(x, z, size = 'medium') {
@@ -385,6 +403,25 @@ function createWorld() {
     for (let i = 0; i < 5; i++) {
         const point = randomForestPosition();
         createMineableRock(point.x, point.z, 'large');
+    }
+}
+
+function generateWorld(seed) {
+    const originalRandom = Math.random;
+    let state = seed >>> 0 || 1;
+    Math.random = () => {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        return (state >>> 0) / 4294967296;
+    };
+    try {
+        createWorld();
+        createPickups();
+        basePickupCount = pickups.length;
+        populateWildlife();
+    } finally {
+        Math.random = originalRandom;
     }
 }
 
@@ -785,6 +822,8 @@ function createPlacedBuilding(type, placement) {
         y: placement.y,
         z: placement.z,
         yaw: placement.yaw,
+        foundationIndex: placement.foundation ? buildings.indexOf(placement.foundation) : null,
+        slot: placement.slot ?? null,
         node: piece.node,
         pivot: piece.pivot,
         targetOpen: false,
@@ -2328,6 +2367,14 @@ function craftCampfire() {
     inventory.wood -= 5;
     inventory.stone -= 3;
     inventory.flint -= 1;
+    createCampfireAt(x, z);
+    showToast('Campfire crafted — keep warm nearby');
+    playTone(430);
+    playFireCrackle();
+    updateHud();
+}
+
+function createCampfireAt(x, z) {
     campfire = new THREE.Group();
 
     for (let i = 0; i < 3; i++) {
@@ -2372,10 +2419,6 @@ function craftCampfire() {
     lastFireSound = elapsed - 4;
     campfireCollider = { x, z, radius: 0.75, active: true };
     colliders.push(campfireCollider);
-    showToast('Campfire crafted — keep warm nearby');
-    playTone(430);
-    playFireCrackle();
-    updateHud();
 }
 
 function updateSurvival(delta, sprinting) {
@@ -2839,10 +2882,172 @@ function updateWorld(delta, isRaining) {
     updateRain(delta, isRaining);
 }
 
+function getMapCell(x, z) {
+    const column = Math.floor((x + MAP_WORLD_RADIUS) / MAP_CELL_SIZE);
+    const row = Math.floor((z + MAP_WORLD_RADIUS) / MAP_CELL_SIZE);
+    if (column < 0 || column >= MAP_GRID_SIZE || row < 0 || row >= MAP_GRID_SIZE) return -1;
+    return row * MAP_GRID_SIZE + column;
+}
+
+function isMapPositionExplored(x, z) {
+    const cell = getMapCell(x, z);
+    return cell >= 0 && exploredMap[cell] === 1;
+}
+
+function updateMapExploration(force = false) {
+    if (!force && elapsed - lastExploredAt < 0.25) return;
+    lastExploredAt = elapsed;
+    const cellRadius = Math.ceil(14 / MAP_CELL_SIZE);
+    const centerColumn = Math.floor((player.x + MAP_WORLD_RADIUS) / MAP_CELL_SIZE);
+    const centerRow = Math.floor((player.z + MAP_WORLD_RADIUS) / MAP_CELL_SIZE);
+    let changed = false;
+    for (let row = centerRow - cellRadius; row <= centerRow + cellRadius; row++) {
+        for (let column = centerColumn - cellRadius; column <= centerColumn + cellRadius; column++) {
+            if (row < 0 || row >= MAP_GRID_SIZE || column < 0 || column >= MAP_GRID_SIZE) continue;
+            const x = -MAP_WORLD_RADIUS + (column + 0.5) * MAP_CELL_SIZE;
+            const z = -MAP_WORLD_RADIUS + (row + 0.5) * MAP_CELL_SIZE;
+            if (Math.hypot(x - player.x, z - player.z) > 14) continue;
+            const index = row * MAP_GRID_SIZE + column;
+            if (!exploredMap[index]) {
+                exploredMap[index] = 1;
+                changed = true;
+            }
+        }
+    }
+    if (changed && openMenu === 'map') drawWorldMap();
+}
+
+function drawWorldMap() {
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const size = 900;
+    mapCanvas.width = size * pixelRatio;
+    mapCanvas.height = size * pixelRatio;
+    mapContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    mapContext.clearRect(0, 0, size, size);
+    mapContext.fillStyle = '#17251b';
+    mapContext.fillRect(0, 0, size, size);
+
+    const padding = 30;
+    const mapSize = size - padding * 2;
+    const cellSize = mapSize / MAP_GRID_SIZE;
+    const mapPoint = (x, z) => ({
+        x: padding + (x + MAP_WORLD_RADIUS) / (MAP_WORLD_RADIUS * 2) * mapSize,
+        y: padding + (z + MAP_WORLD_RADIUS) / (MAP_WORLD_RADIUS * 2) * mapSize
+    });
+
+    for (let row = 0; row < MAP_GRID_SIZE; row++) {
+        for (let column = 0; column < MAP_GRID_SIZE; column++) {
+            const index = row * MAP_GRID_SIZE + column;
+            if (!exploredMap[index]) continue;
+            const variation = ((column * 17 + row * 29 + worldSeed) % 13) - 6;
+            const green = 50 + variation;
+            mapContext.fillStyle = `rgb(${43 + variation}, ${green}, ${39 + Math.floor(variation / 2)})`;
+            mapContext.fillRect(
+                padding + column * cellSize,
+                padding + row * cellSize,
+                cellSize + 0.5,
+                cellSize + 0.5
+            );
+        }
+    }
+
+    const clearingPoint = mapPoint(0, 18);
+    if (isMapPositionExplored(0, 18)) {
+        mapContext.fillStyle = 'rgba(177, 165, 119, 0.2)';
+        mapContext.fillRect(clearingPoint.x - mapSize * 8 / 420, clearingPoint.y - mapSize * 15 / 420,
+            mapSize * 16 / 420, mapSize * 30 / 420);
+        mapContext.fillStyle = '#d1c89d';
+        mapContext.font = '12px system-ui, sans-serif';
+        mapContext.fillText('Starting clearing', clearingPoint.x + 7, clearingPoint.y + 2);
+    }
+
+    if (isMapPositionExplored(25, 8)) {
+        const pond = mapPoint(25, 8);
+        mapContext.beginPath();
+        mapContext.ellipse(pond.x, pond.y, mapSize * 8.5 / 420, mapSize * 8.5 / 420, 0, 0, Math.PI * 2);
+        mapContext.fillStyle = '#897e60';
+        mapContext.fill();
+        mapContext.beginPath();
+        mapContext.ellipse(pond.x, pond.y, mapSize * 7 / 420, mapSize * 7 / 420, 0, 0, Math.PI * 2);
+        mapContext.fillStyle = '#467c83';
+        mapContext.fill();
+        mapContext.fillStyle = '#b5d4d0';
+        mapContext.font = '12px system-ui, sans-serif';
+        mapContext.fillText('Pond', pond.x + 11, pond.y - 9);
+    }
+
+    mapContext.fillStyle = '#193a25';
+    for (const tree of resourceTargets.filter(target => target.kind === 'tree')) {
+        if (!isMapPositionExplored(tree.x, tree.z)) continue;
+        const point = mapPoint(tree.x, tree.z);
+        mapContext.beginPath();
+        mapContext.arc(point.x, point.y, tree.state === 'harvested' ? 1.7 : 2.5, 0, Math.PI * 2);
+        mapContext.fillStyle = tree.state === 'harvested' ? '#71583e' : '#193a25';
+        mapContext.fill();
+    }
+    mapContext.fillStyle = '#85877b';
+    for (const feature of mapFeatures) {
+        if (!isMapPositionExplored(feature.x, feature.z)) continue;
+        const point = mapPoint(feature.x, feature.z);
+        mapContext.fillRect(point.x - 1.4, point.y - 1.4, 2.8, 2.8);
+    }
+
+    for (const building of buildings) {
+        if (!isMapPositionExplored(building.x, building.z)) continue;
+        const point = mapPoint(building.x, building.z);
+        mapContext.fillStyle = '#d4b37a';
+        mapContext.fillRect(point.x - 3, point.y - 3, 6, 6);
+    }
+    if (campfire && isMapPositionExplored(campfire.position.x, campfire.position.z)) {
+        const point = mapPoint(campfire.position.x, campfire.position.z);
+        mapContext.beginPath();
+        mapContext.arc(point.x, point.y, 4, 0, Math.PI * 2);
+        mapContext.fillStyle = '#ee793e';
+        mapContext.fill();
+    }
+
+    const playerPoint = mapPoint(player.x, player.z);
+    mapContext.save();
+    mapContext.translate(playerPoint.x, playerPoint.y);
+    mapContext.rotate(-yaw);
+    mapContext.beginPath();
+    mapContext.moveTo(0, -11);
+    mapContext.lineTo(7, 8);
+    mapContext.lineTo(0, 5);
+    mapContext.lineTo(-7, 8);
+    mapContext.closePath();
+    mapContext.fillStyle = '#f5f0cf';
+    mapContext.strokeStyle = '#263126';
+    mapContext.lineWidth = 2;
+    mapContext.fill();
+    mapContext.stroke();
+    mapContext.restore();
+
+    mapContext.strokeStyle = 'rgba(225, 230, 205, 0.4)';
+    mapContext.lineWidth = 1;
+    mapContext.strokeRect(padding, padding, mapSize, mapSize);
+    mapContext.fillStyle = '#d3d5c6';
+    mapContext.font = '11px system-ui, sans-serif';
+    mapContext.textAlign = 'center';
+    mapContext.fillText('N', size / 2, padding - 9);
+    mapContext.fillText('S', size / 2, size - padding + 19);
+    mapContext.textAlign = 'left';
+    mapContext.fillText('W', padding - 18, size / 2 + 4);
+    mapContext.textAlign = 'right';
+    mapContext.fillText('E', size - padding + 18, size / 2 + 4);
+    mapContext.textAlign = 'start';
+}
+
+function openWorldMap() {
+    showGameMenu('map');
+    drawWorldMap();
+}
+
 function showGameMenu(menu) {
     openMenu = menu;
     backpackMenu.hidden = menu !== 'backpack';
     taskMenu.hidden = menu !== 'tasks';
+    worldMap.hidden = menu !== 'map';
     keys.clear();
     if (document.pointerLockElement) document.exitPointerLock();
 }
@@ -2882,6 +3087,7 @@ function closeGameMenu() {
     canCookAtCampfire = false;
     backpackMenu.hidden = true;
     taskMenu.hidden = true;
+    worldMap.hidden = true;
     keys.clear();
     if (gameStarted) requestPointerLock();
 }
@@ -2907,11 +3113,379 @@ function requestPointerLock() {
     }
 }
 
-function startGame() {
+function readSavedGame() {
+    lastSaveError = '';
+    let raw;
+    try {
+        raw = localStorage.getItem(SAVE_KEY);
+    } catch {
+        lastSaveError = 'Browser storage is unavailable; saved progress cannot be loaded.';
+        return null;
+    }
+    if (!raw) return null;
+
+    let save;
+    try {
+        save = JSON.parse(raw);
+    } catch {
+        lastSaveError = 'The saved progress could not be read.';
+        return null;
+    }
+    const hasNumericValues = values => values && Object.values(values).every(Number.isFinite);
+    const validBuildings = Array.isArray(save?.buildings) && save.buildings.every((building, index) =>
+        building && buildingPieces.some(piece => piece.type === building.type) &&
+        Number.isFinite(building.x) && Number.isFinite(building.y) &&
+        Number.isFinite(building.z) && Number.isFinite(building.yaw) &&
+        (!['wall', 'doorframe', 'door', 'window', 'roof', 'stairs'].includes(building.type) ||
+            (Number.isInteger(building.foundationIndex) && building.foundationIndex >= 0 &&
+                building.foundationIndex < index)));
+    const validPickups = Array.isArray(save?.pickups) && save.pickups.every(pickup =>
+        pickup &&
+        ['wood', 'stone', 'flint', 'berries', 'meat'].includes(pickup.type) &&
+        Number.isFinite(pickup.x) && Number.isFinite(pickup.z) &&
+        Number.isFinite(pickup.amount));
+    if (!save || save.version !== SAVE_VERSION ||
+        !Number.isInteger(save.worldSeed) ||
+        !Number.isFinite(save.elapsed) ||
+        !save.player || !Number.isFinite(save.player.x) || !Number.isFinite(save.player.z) ||
+        !Array.isArray(save.resources) ||
+        !validBuildings || !validPickups ||
+        !hasNumericValues(save.inventory) || !hasNumericValues(save.survival) ||
+        save.resources.some(resource =>
+            !resource || !['tree', 'rock'].includes(resource.kind) || !Number.isFinite(resource.health))) {
+        lastSaveError = 'The saved progress is incomplete or from an unsupported version.';
+        return null;
+    }
+    return save;
+}
+
+function saveMatchesWorld(save) {
+    const resources = resourceTargets.filter(target => target.kind === 'tree' || target.kind === 'rock');
+    const animalGroups = collectAnimalGroups();
+    const matchingAnimals = Object.entries(animalGroups).every(([kind, states]) =>
+        Array.isArray(save.animals?.[kind]) && save.animals[kind].length === states.length);
+    const matchingResources = save.resources.length === resources.length &&
+        save.resources.every((resource, index) => resource.kind === resources[index].kind);
+    const matchingPickups = save.pickups.length >= basePickupCount &&
+        pickups.slice(0, basePickupCount).every((pickup, index) => save.pickups[index]?.type === pickup.type);
+    const matchingMap = Array.isArray(save.explored) && save.explored.length === exploredMap.length;
+    if (!matchingAnimals || !matchingResources || !matchingPickups || !matchingMap) {
+        lastSaveError = 'This saved progress does not match the generated forest.';
+        return false;
+    }
+    return true;
+}
+
+function refreshContinueButton() {
+    const save = readSavedGame();
+    continueButton.hidden = !save || !saveMatchesWorld(save);
+    if (lastSaveError) {
+        document.querySelector('.menu-copy').textContent = lastSaveError;
+    }
+}
+
+function collectAnimalGroups() {
+    return { deer, wolves, foxes, rabbits, birds };
+}
+
+function createSaveData() {
+    const animalGroups = {};
+    for (const [kind, states] of Object.entries(collectAnimalGroups())) {
+        animalGroups[kind] = states.map(state => {
+            const node = kind === 'deer' ? state.animal : state.node;
+            const target = node.userData.resourceTarget;
+            return {
+                x: state.x,
+                z: state.z,
+                targetX: state.targetX ?? state.x,
+                targetZ: state.targetZ ?? state.z,
+                heading: state.heading ?? 0,
+                health: target.health,
+                active: target.active,
+                defeated: target.defeated,
+                meatDropped: target.meatDropped
+            };
+        });
+    }
+
+    const harvestables = resourceTargets.filter(target => target.kind === 'tree' || target.kind === 'rock');
+    return {
+        version: SAVE_VERSION,
+        worldSeed,
+        elapsed,
+        player: {
+            x: player.x,
+            z: player.z,
+            eyeHeight: player.eyeHeight,
+            verticalVelocity: player.verticalVelocity,
+            grounded: player.grounded,
+            yaw,
+            pitch
+        },
+        survival: { ...survival },
+        inventory: { ...inventory },
+        buildingInventory: { ...buildingInventory },
+        selectedSlot,
+        flashlightOn,
+        resources: harvestables.map(target => ({
+            kind: target.kind,
+            active: target.active,
+            health: target.health,
+            fallingTime: target.fallingTime ?? null,
+            breakingTime: target.breakingTime ?? null,
+            fallDirection: target.fallDirection ?? 1,
+            state: target.state ?? null,
+            visible: target.node.visible,
+            rotationZ: target.node.rotation.z,
+            stumpTimer: target.stumpTimer ?? null,
+            stumpVisible: Boolean(target.stump),
+            respawnAt: target.respawnAt ?? null
+        })),
+        pickups: pickups.map(target => ({
+            type: target.type,
+            subtype: target.subtype ?? null,
+            amount: target.amount,
+            x: target.x,
+            z: target.z,
+            active: target.active,
+            collected: target.collected
+        })),
+        animals: animalGroups,
+        buildings: buildings.map(building => ({
+            type: building.type,
+            x: building.x,
+            y: building.y,
+            z: building.z,
+            yaw: building.yaw,
+            foundationIndex: building.foundationIndex,
+            slot: building.slot,
+            targetOpen: building.targetOpen
+        })),
+        campfire: campfire ? { x: campfire.position.x, z: campfire.position.z } : null,
+        explored: Array.from(exploredMap)
+    };
+}
+
+function saveGame() {
+    updateMapExploration(true);
+    try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(createSaveData()));
+    } catch {
+        lastSaveError = 'Could not save progress. Check that browser storage is available.';
+        const errorMessage = document.querySelector('#save-error');
+        errorMessage.textContent = lastSaveError;
+        errorMessage.hidden = false;
+        showToast(lastSaveError);
+        return false;
+    }
+    lastSaveError = '';
+    document.querySelector('#save-error').hidden = true;
+    continueButton.hidden = false;
+    return true;
+}
+
+function removePlacedBuildings() {
+    for (const building of buildings) {
+        scene.remove(building.node);
+        disposeBuildingNode(building.node);
+        for (const collider of building.colliders ?? []) {
+            const index = colliders.indexOf(collider);
+            if (index >= 0) colliders.splice(index, 1);
+        }
+        if (building.interactionTarget) {
+            const index = interactiveMeshes.findIndex(mesh => mesh.userData.resourceTarget === building.interactionTarget);
+            if (index >= 0) interactiveMeshes.splice(index, 1);
+        }
+    }
+    buildings.length = 0;
+    nextBuildingId = 0;
+}
+
+function removeDynamicPickups() {
+    const removed = new Set(pickups.slice(basePickupCount));
+    for (const pickup of removed) scene.remove(pickup.node);
+    for (let index = pickups.length - 1; index >= basePickupCount; index--) pickups.splice(index, 1);
+    for (let index = resourceTargets.length - 1; index >= 0; index--) {
+        if (removed.has(resourceTargets[index])) resourceTargets.splice(index, 1);
+    }
+    for (let index = interactiveMeshes.length - 1; index >= 0; index--) {
+        if (removed.has(interactiveMeshes[index].userData.resourceTarget)) interactiveMeshes.splice(index, 1);
+    }
+}
+
+function removeCampfire() {
+    if (!campfire) return;
+    scene.remove(campfire);
+    campfireTarget.active = false;
+    const colliderIndex = colliders.indexOf(campfireCollider);
+    if (colliderIndex >= 0) colliders.splice(colliderIndex, 1);
+    for (let index = interactiveMeshes.length - 1; index >= 0; index--) {
+        if (interactiveMeshes[index].userData.resourceTarget === campfireTarget) interactiveMeshes.splice(index, 1);
+    }
+    campfire = null;
+    campfireLight = null;
+    campfireTarget = null;
+    campfireCollider = null;
+}
+
+function restoreSavedResources(savedResources) {
+    const targets = resourceTargets.filter(target => target.kind === 'tree' || target.kind === 'rock');
+    targets.forEach((target, index) => {
+        const saved = savedResources[index];
+        if (!saved || saved.kind !== target.kind) return;
+        target.active = Boolean(saved.active);
+        target.health = THREE.MathUtils.clamp(saved.health, 0, target.maxHealth);
+        target.collider.active = target.active;
+        target.fallingTime = saved.fallingTime;
+        target.breakingTime = saved.breakingTime;
+        target.fallDirection = saved.fallDirection;
+        target.stumpTimer = saved.stumpTimer;
+        target.respawnAt = saved.respawnAt;
+        target.node.visible = Boolean(saved.visible);
+        target.node.rotation.z = Number.isFinite(saved.rotationZ) ? saved.rotationZ : 0;
+        if (target.kind === 'tree') {
+            const damage = 1 - target.health / target.maxHealth;
+            target.materials[0].color.copy(target.baseColors[0]).lerp(new THREE.Color(0x392c22), damage * 0.55);
+            target.materials[1].color.copy(target.baseColors[1]).lerp(new THREE.Color(0x273b2c), damage * 0.25);
+            target.state = saved.state ?? (target.active ? 'standing' : 'harvested');
+            if (target.state === 'harvested' && saved.stumpVisible !== false && !target.stump) addTreeStump(target);
+        } else {
+            target.material.color.copy(target.baseColor).lerp(
+                new THREE.Color(0x4b4d48),
+                (1 - target.health / target.maxHealth) * 0.58
+            );
+            if (!target.active && target.breakingTime == null && !target.fragments) addRockFragments(target);
+        }
+    });
+}
+
+function restoreSavedPickups(savedPickups) {
+    savedPickups.forEach((saved, index) => {
+        let target = pickups[index];
+        if (!target) {
+            if (saved.type === 'berries') {
+                createBerryBush(saved.x, saved.z);
+                target = pickups[pickups.length - 1];
+            } else {
+                createPickup(saved.type, saved.x, saved.z, saved.subtype ?? undefined, saved.amount);
+                target = pickups[pickups.length - 1];
+            }
+        }
+        target.x = saved.x;
+        target.z = saved.z;
+        target.amount = saved.amount;
+        target.subtype = saved.subtype ?? target.subtype;
+        target.active = Boolean(saved.active);
+        target.collected = Boolean(saved.collected);
+        target.node.position.set(target.x, 0, target.z);
+        target.node.visible = target.active;
+        if (target.active) scene.add(target.node);
+        else scene.remove(target.node);
+    });
+}
+
+function restoreSavedAnimals(savedAnimals) {
+    const groups = collectAnimalGroups();
+    for (const [kind, states] of Object.entries(groups)) {
+        states.forEach((state, index) => {
+            const saved = savedAnimals?.[kind]?.[index];
+            if (!saved) return;
+            const node = kind === 'deer' ? state.animal : state.node;
+            const target = node.userData.resourceTarget;
+            state.x = saved.x;
+            state.z = saved.z;
+            state.targetX = saved.targetX;
+            state.targetZ = saved.targetZ;
+            state.heading = saved.heading;
+            target.health = THREE.MathUtils.clamp(saved.health, 0, target.maxHealth);
+            target.active = Boolean(saved.active);
+            target.defeated = Boolean(saved.defeated);
+            target.meatDropped = Boolean(saved.meatDropped);
+            node.position.set(state.x, kind === 'birds' ? node.position.y : 0, state.z);
+            node.visible = target.active && !target.defeated;
+        });
+    }
+}
+
+function restoreSavedBuildings(savedBuildings) {
+    for (const saved of savedBuildings) {
+        const placement = {
+            x: saved.x,
+            y: saved.y,
+            z: saved.z,
+            yaw: saved.yaw,
+            slot: saved.slot,
+            foundation: Number.isInteger(saved.foundationIndex) ? buildings[saved.foundationIndex] : null
+        };
+        const building = createPlacedBuilding(saved.type, placement);
+        if (saved.targetOpen && building.collider) {
+            building.targetOpen = true;
+            building.collider.active = false;
+            if (building.pivot) building.pivot.rotation.y = -Math.PI * 0.48;
+        }
+    }
+}
+
+function loadSavedGame(save = readSavedGame()) {
+    if (!save || save.worldSeed !== worldSeed || !saveMatchesWorld(save)) return false;
+    removePlacedBuildings();
+    removeDynamicPickups();
+    removeCampfire();
+    restoreHarvestables();
+    restoreSavedResources(save.resources);
+    restoreSavedPickups(save.pickups);
+    restoreSavedAnimals(save.animals);
+    restoreSavedBuildings(save.buildings);
+    if (save.campfire && Number.isFinite(save.campfire.x) && Number.isFinite(save.campfire.z)) {
+        createCampfireAt(save.campfire.x, save.campfire.z);
+    }
+
+    Object.keys(inventory).forEach(name => {
+        inventory[name] = Math.max(0, Number(save.inventory[name]) || 0);
+    });
+    for (const piece of buildingPieces) {
+        buildingInventory[piece.type] = Math.max(0, Number(save.buildingInventory?.[piece.type]) || 0);
+    }
+    for (const stat of Object.keys(survival)) {
+        survival[stat] = THREE.MathUtils.clamp(Number(save.survival[stat]) || 0, 0, 100);
+    }
+    player.x = THREE.MathUtils.clamp(save.player.x, -205, 205);
+    player.z = THREE.MathUtils.clamp(save.player.z, -205, 205);
+    player.eyeHeight = Number.isFinite(save.player.eyeHeight) ? save.player.eyeHeight : 1.7;
+    player.verticalVelocity = Number.isFinite(save.player.verticalVelocity) ? save.player.verticalVelocity : 0;
+    player.grounded = save.player.grounded !== false;
+    yaw = Number.isFinite(save.player.yaw) ? save.player.yaw : 0;
+    pitch = THREE.MathUtils.clamp(Number(save.player.pitch) || 0, -1.45, 1.45);
+    elapsed = save.elapsed;
+    selectedSlot = Number.isInteger(save.selectedSlot) ? THREE.MathUtils.clamp(save.selectedSlot, 0, 3) : 0;
+    flashlightOn = Boolean(save.flashlightOn);
+    exploredMap = new Uint8Array(MAP_GRID_SIZE * MAP_GRID_SIZE);
+    if (Array.isArray(save.explored)) {
+        save.explored.slice(0, exploredMap.length).forEach((value, index) => {
+            exploredMap[index] = value ? 1 : 0;
+        });
+    }
+    lastExploredAt = elapsed;
+    camera.position.set(player.x, player.eyeHeight, player.z);
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    updateDayAndWeather();
+    updateHud();
+    return true;
+}
+
+function saveAndQuit() {
+    if (saveGame()) returnToMenu();
+}
+
+function startGame(continueSaved = false) {
     if (gameStarted) return;
     gameStarted = true;
-    elapsed = 0;
+    if (!continueSaved) {
+        elapsed = 0;
+        lastExploredAt = 0;
+    }
     mainMenu.hidden = true;
+    worldMap.hidden = true;
     document.querySelector('.menu-copy').textContent =
         'Find your footing. Gather what you need. Make it through the night.';
     playButton.textContent = 'PLAY';
@@ -2929,6 +3503,7 @@ function returnToMenu() {
     canCookAtCampfire = false;
     backpackMenu.hidden = true;
     taskMenu.hidden = true;
+    worldMap.hidden = true;
     hideDayAnnouncement();
     keys.clear();
     lookedAtTarget = null;
@@ -2951,21 +3526,10 @@ function returnToMenu() {
     flashlightOn = false;
     for (const name of Object.keys(inventory)) inventory[name] = 0;
     for (const type of Object.keys(buildingInventory)) buildingInventory[type] = 0;
-    for (const building of buildings) {
-        scene.remove(building.node);
-        disposeBuildingNode(building.node);
-        for (const collider of building.colliders ?? []) {
-            const index = colliders.indexOf(collider);
-            if (index >= 0) colliders.splice(index, 1);
-        }
-        if (building.interactionTarget) {
-            const index = interactiveMeshes.findIndex(mesh => mesh.userData.resourceTarget === building.interactionTarget);
-            if (index >= 0) interactiveMeshes.splice(index, 1);
-        }
-    }
-    buildings.length = 0;
-    nextBuildingId = 0;
+    removePlacedBuildings();
+    removeDynamicPickups();
     restoreHarvestables();
+    exploredMap.fill(0);
     for (const animal of deer) {
         animal.defeated = false;
         animal.active = true;
@@ -2995,15 +3559,7 @@ function returnToMenu() {
             animal.nextDecision = elapsed + 1 + Math.random() * 3;
         }
     }
-    if (campfire) {
-        campfireTarget.active = false;
-        campfireCollider.active = false;
-        scene.remove(campfire);
-        campfire = null;
-        campfireLight = null;
-        campfireTarget = null;
-        campfireCollider = null;
-    }
+    removeCampfire();
     camera.position.set(player.x, player.eyeHeight, player.z);
     updateHud();
 }
@@ -3020,7 +3576,9 @@ function animate() {
         updateSurvival(delta, sprinting);
         updateInteractionHint();
         updateBuildPreview();
+        updateMapExploration();
     }
+    compassRose.style.transform = `rotate(${yaw}rad)`;
 
     updateDayAndWeather();
     updateWorld(delta, isRaining);
@@ -3029,10 +3587,21 @@ function animate() {
 }
 
 playButton.addEventListener('click', startGame);
+continueButton.addEventListener('click', () => {
+    const save = readSavedGame();
+    if (!save || !loadSavedGame(save)) {
+        refreshContinueButton();
+        document.querySelector('.menu-copy').textContent =
+            lastSaveError || 'Saved progress could not be loaded.';
+        return;
+    }
+    startGame(true);
+});
 document.querySelector('#resume-button').addEventListener('click', () => {
     pauseScreen.hidden = true;
     requestPointerLock();
 });
+document.querySelector('#save-quit-button').addEventListener('click', saveAndQuit);
 document.querySelector('#return-menu-button').addEventListener('click', returnToMenu);
 document.querySelector('#eat-button').addEventListener('click', eatBerries);
 document.querySelector('#eat-meat-button').addEventListener('click', eatMeat);
@@ -3114,13 +3683,13 @@ document.addEventListener('keydown', event => {
         }
     }
 
-    if (event.code === 'Escape' && buildMode) {
-        cancelBuildingMode();
+    if (event.code === 'Escape' && openMenu) {
+        closeGameMenu();
         return;
     }
 
-    if (event.code === 'Escape' && openMenu) {
-        closeGameMenu();
+    if (event.code === 'Escape' && buildMode) {
+        cancelBuildingMode();
         return;
     }
 
@@ -3130,6 +3699,11 @@ document.addEventListener('keydown', event => {
     }
 
     if (!gameStarted || settingsPanel.hidden === false || instructionsPanel.hidden === false) return;
+    if (event.code === 'KeyM' && !event.repeat) {
+        if (openMenu === 'map') closeGameMenu();
+        else openWorldMap();
+        return;
+    }
     if (openMenu) return;
     if (buildMode) {
         if (event.code === 'KeyB' && !event.repeat) cancelBuildingMode();
@@ -3212,6 +3786,7 @@ window.addEventListener('resize', () => {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
+    if (openMenu === 'map') drawWorldMap();
 });
 
 setupOutfit();
@@ -3228,9 +3803,10 @@ document.querySelectorAll('.hotbar-slot').forEach(slot => {
         updateHud();
     });
 });
-createWorld();
-createPickups();
-populateWildlife();
+const startupSave = readSavedGame();
+worldSeed = startupSave?.worldSeed ?? Math.floor(Math.random() * WORLD_SEED_MAX) + 1;
+generateWorld(worldSeed);
 createHeldTools();
 updateHud();
+refreshContinueButton();
 animate();

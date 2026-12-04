@@ -313,6 +313,17 @@ kbd {
     margin-top: 14px;
 }
 
+.pause-card .secondary-button {
+    margin-top: 12px;
+}
+
+.save-error {
+    margin: 12px 0 0;
+    color: #f0a091;
+    font-size: 0.78rem;
+    line-height: 1.4;
+}
+
 #game-hud {
     position: fixed;
     z-index: 2;
@@ -404,6 +415,127 @@ kbd {
 .hunger-fill { background: #d3a75c; }
 .thirst-fill { background: #65a6bc; }
 .stamina-fill { background: #9bab6d; }
+
+.compass {
+    position: absolute;
+    top: 72px;
+    left: 50%;
+    width: 76px;
+    height: 76px;
+    overflow: hidden;
+    transform: translateX(-50%);
+    border: 1px solid rgba(225, 230, 205, 0.22);
+    border-radius: 50%;
+    background: rgba(13, 20, 15, 0.62);
+    color: #eef0e5;
+    text-shadow: 0 1px 3px #000;
+}
+
+.compass-rose {
+    position: absolute;
+    inset: 0;
+    transition: transform 80ms linear;
+}
+
+.compass-rose span {
+    position: absolute;
+    font-size: 0.58rem;
+    font-weight: 700;
+}
+
+.compass-north { top: 5px; left: 50%; color: #e7aa7c; transform: translateX(-50%); }
+.compass-east { top: 50%; right: 7px; transform: translateY(-50%); }
+.compass-south { bottom: 5px; left: 50%; transform: translateX(-50%); }
+.compass-west { top: 50%; left: 7px; transform: translateY(-50%); }
+
+.compass-pointer {
+    position: absolute;
+    z-index: 1;
+    top: 1px;
+    left: 50%;
+    width: 0;
+    height: 0;
+    transform: translateX(-50%);
+    border-right: 5px solid transparent;
+    border-bottom: 9px solid #e7aa7c;
+    border-left: 5px solid transparent;
+}
+
+.world-map {
+    position: fixed;
+    z-index: 5;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: rgba(8, 15, 10, 0.97);
+    color: #eef0e5;
+    text-shadow: 0 1px 3px #000;
+}
+
+.map-header {
+    position: absolute;
+    z-index: 1;
+    top: 22px;
+    left: 28px;
+    right: 28px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.map-header h2 {
+    margin: 5px 0 0;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.8rem;
+    font-weight: 500;
+}
+
+#map-canvas {
+    width: min(84vmin, calc(100vw - 32px), calc(100vh - 150px));
+    height: min(84vmin, calc(100vw - 32px), calc(100vh - 150px));
+    border: 1px solid rgba(225, 230, 205, 0.3);
+    background: #31432f;
+    box-shadow: 0 12px 50px rgba(0, 0, 0, 0.45);
+}
+
+.map-legend {
+    position: absolute;
+    right: 28px;
+    bottom: 28px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    color: #d3d5c6;
+    font-size: 0.72rem;
+}
+
+.map-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.map-legend i {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+}
+
+.map-legend-player { background: #f5f0cf; }
+.map-legend-landmark { background: #63b2c4; }
+.map-legend-building { background: #d4b37a; }
+.map-legend-fire { background: #ee793e; }
+
+.map-footer {
+    position: absolute;
+    bottom: 20px;
+    left: 28px;
+    margin: 0;
+    color: #c4cbb5;
+    font-size: 0.75rem;
+}
 
 .game-menu {
     position: fixed;
@@ -853,5 +985,24 @@ input:focus-visible {
     #build-mode-panel {
         top: 12px;
         right: 12px;
+    }
+
+    .map-header {
+        top: 14px;
+        left: 16px;
+        right: 16px;
+    }
+
+    .map-legend {
+        right: 16px;
+        bottom: 13px;
+        left: 110px;
+        gap: 7px;
+        font-size: 0.64rem;
+    }
+
+    .map-footer {
+        bottom: 13px;
+        left: 16px;
     }
 }

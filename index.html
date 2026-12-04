@@ -37,6 +37,7 @@
             </div>
 
             <button id="play-button" class="primary-button" type="button">PLAY</button>
+            <button id="continue-button" class="secondary-button" type="button" hidden>CONTINUE</button>
             <div class="menu-actions">
                 <button id="settings-button" class="text-button" type="button">Settings</button>
                 <button id="instructions-button" class="text-button" type="button">Instructions</button>
@@ -67,6 +68,7 @@
             <li><kbd>1-4</kbd> Select a hotbar slot; slots 1 and 2 hold your tools <span>Craft a flashlight for slot 3; press <kbd>F</kbd> to toggle it.</span></li>
             <li>Craft building pieces in <kbd>I</kbd> → Crafting → Building. Press <kbd>B</kbd>, select a piece with its number, <kbd>R</kbd> to rotate, and left-click to place. Right-click or <kbd>Esc</kbd> cancels.</li>
             <li><kbd>I</kbd> Backpack <span><kbd>J</kbd> Tasks <kbd>Esc</kbd> Close menus or pause</span></li>
+            <li><kbd>M</kbd> Open or close your map. Explored areas remain visible.</li>
             <li>Eat berries or cooked meat and drink at the stream to stay alive.</li>
             <li>Craft a campfire with <strong>5 wood, 3 stone and 1 flint</strong>.</li>
         </ul>
@@ -78,6 +80,8 @@
             <p class="eyebrow">TAKE A BREATH</p>
             <h2>PAUSED</h2>
             <button id="resume-button" class="primary-button" type="button">RESUME</button>
+            <button id="save-quit-button" class="secondary-button" type="button">SAVE &amp; QUIT</button>
+            <p id="save-error" class="save-error" role="status" hidden></p>
             <button id="return-menu-button" class="text-button" type="button">Return to menu</button>
         </div>
     </section>
@@ -102,6 +106,34 @@
         <div id="crosshair" aria-hidden="true">+</div>
         <div id="toast" role="status" aria-live="polite"></div>
     </section>
+
+    <section id="world-map" class="world-map" role="dialog" aria-modal="true" aria-labelledby="map-title" hidden>
+        <header class="map-header">
+            <div>
+                <p class="eyebrow">FIELD CHART</p>
+                <h2 id="map-title">Forest map</h2>
+            </div>
+            <button class="menu-close" type="button" data-close-menu aria-label="Close map">×</button>
+        </header>
+        <canvas id="map-canvas" aria-label="Explored forest map showing landmarks, buildings and your position"></canvas>
+        <div class="map-legend" aria-label="Map legend">
+            <span><i class="map-legend-player"></i>You</span>
+            <span><i class="map-legend-landmark"></i>Landmark</span>
+            <span><i class="map-legend-building"></i>Building</span>
+            <span><i class="map-legend-fire"></i>Campfire</span>
+        </div>
+        <p class="map-footer"><kbd>M</kbd> or <kbd>Esc</kbd> to close</p>
+    </section>
+
+    <aside id="compass" class="compass" aria-label="Compass">
+        <span class="compass-pointer" aria-hidden="true"></span>
+        <div id="compass-rose" class="compass-rose" aria-hidden="true">
+            <span class="compass-north">N</span>
+            <span class="compass-east">E</span>
+            <span class="compass-south">S</span>
+            <span class="compass-west">W</span>
+        </div>
+    </aside>
 
     <section id="backpack-menu" class="game-menu" role="dialog" aria-modal="true" aria-labelledby="backpack-title" hidden>
         <header class="game-menu-header">
