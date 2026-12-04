@@ -65,6 +65,7 @@
             <li><kbd>Space</kbd> Jump <span><kbd>Shift</kbd> Sprint</span></li>
             <li><kbd>E</kbd> Chop trees, mine rocks, gather resources, or interact with a campfire</li>
             <li><kbd>1-4</kbd> Select a hotbar slot; slots 1 and 2 hold your tools <span>Craft a flashlight for slot 3; press <kbd>F</kbd> to toggle it.</span></li>
+            <li>Craft building pieces in <kbd>I</kbd> → Crafting → Building. Press <kbd>B</kbd>, select a piece with its number, <kbd>R</kbd> to rotate, and left-click to place. Right-click or <kbd>Esc</kbd> cancels.</li>
             <li><kbd>I</kbd> Backpack <span><kbd>J</kbd> Tasks <kbd>Esc</kbd> Close menus or pause</span></li>
             <li>Eat berries or cooked meat and drink at the stream to stay alive.</li>
             <li>Craft a campfire with <strong>5 wood, 3 stone and 1 flint</strong>.</li>
@@ -142,12 +143,22 @@
             </section>
             <section class="backpack-section" data-backpack-section="crafting" hidden>
                 <h3>Crafting</h3>
-                <div class="crafting-list">
-                    <div class="crafting-row"><div><strong>Campfire</strong><small>5 wood · 3 stone · 1 flint</small></div><button id="craft-button" class="action-button" type="button">CRAFT</button></div>
-                    <div class="crafting-row"><div><strong>Flashlight</strong><small>2 flint · 1 wood</small></div><button id="craft-flashlight-button" class="action-button" type="button">CRAFT</button></div>
-                    <div class="crafting-row"><div><strong>Cook meat</strong><small>1 raw meat → 1 cooked meat · at a campfire</small></div><button id="cook-meat-button" class="action-button" type="button">COOK</button></div>
+                <nav class="crafting-categories" aria-label="Crafting categories">
+                    <button class="crafting-category selected" type="button" data-crafting-category="survival" aria-selected="true">Survival</button>
+                    <button class="crafting-category" type="button" data-crafting-category="building" aria-selected="false">Building</button>
+                </nav>
+                <div class="crafting-category-content" data-crafting-content="survival">
+                    <div class="crafting-list">
+                        <div class="crafting-row"><div><strong>Campfire</strong><small>5 wood · 3 stone · 1 flint</small></div><button id="craft-button" class="action-button" type="button">CRAFT</button></div>
+                        <div class="crafting-row"><div><strong>Flashlight</strong><small>2 flint · 1 wood</small></div><button id="craft-flashlight-button" class="action-button" type="button">CRAFT</button></div>
+                        <div class="crafting-row"><div><strong>Cook meat</strong><small>1 raw meat → 1 cooked meat · at a campfire</small></div><button id="cook-meat-button" class="action-button" type="button">COOK</button></div>
+                    </div>
+                    <p id="crafting-hint" class="menu-note">Interact with a campfire to cook meat.</p>
                 </div>
-                <p id="crafting-hint" class="menu-note">Interact with a campfire to cook meat.</p>
+                <div class="crafting-category-content" data-crafting-content="building" hidden>
+                    <p class="menu-note">Craft pieces here, then press B to build. Place foundations before structural pieces, and set fence posts 2 m apart before sections or gates.</p>
+                    <div id="building-recipes" class="crafting-list"></div>
+                </div>
             </section>
         </div>
         <p class="menu-footer"><kbd>I</kbd> or <kbd>Esc</kbd> to close</p>
@@ -168,6 +179,13 @@
         </div>
         <p class="menu-footer"><kbd>J</kbd> or <kbd>Esc</kbd> to close</p>
     </section>
+
+    <aside id="build-mode-panel" aria-label="Building mode controls" hidden>
+        <strong>BUILD MODE</strong>
+        <p>Select a crafted piece with its number key. Aim at the ground, press R to rotate, left-click to place.</p>
+        <div id="build-piece-options"></div>
+        <small>Esc or right-click to cancel</small>
+    </aside>
 
     <script type="module" src="game.js"></script>
 </body>

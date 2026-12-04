@@ -52,6 +52,21 @@ const foxes = [];
 const rabbits = [];
 const birds = [];
 const inventory = { wood: 0, stone: 0, berries: 0, water: 0, flint: 0, meat: 0, cookedMeat: 0, flashlight: 0 };
+const buildingInventory = {};
+const buildings = [];
+const buildingPieces = [
+    { type: 'foundation', name: 'Foundation', wood: 8, stone: 4, hotkey: '1' },
+    { type: 'wall', name: 'Wall', wood: 5, stone: 1, hotkey: '2' },
+    { type: 'doorframe', name: 'Door frame', wood: 4, stone: 0, hotkey: '3' },
+    { type: 'door', name: 'Door', wood: 3, stone: 1, hotkey: '4' },
+    { type: 'window', name: 'Window', wood: 4, stone: 0, flint: 1, hotkey: '5' },
+    { type: 'roof', name: 'Roof', wood: 6, stone: 2, hotkey: '6' },
+    { type: 'stairs', name: 'Stairs', wood: 5, stone: 2, hotkey: '7' },
+    { type: 'fencePost', name: 'Fence post', wood: 2, stone: 0, hotkey: '8' },
+    { type: 'fenceSection', name: 'Fence section', wood: 3, stone: 0, hotkey: '9' },
+    { type: 'gate', name: 'Gate', wood: 4, stone: 1, hotkey: '0' }
+];
+for (const piece of buildingPieces) buildingInventory[piece.type] = 0;
 const survival = { health: 100, hunger: 100, thirst: 100, stamina: 100 };
 const player = { x: 0, z: 9, eyeHeight: 1.7, verticalVelocity: 0, grounded: true };
 const settings = { sensitivity: 1, soundEnabled: true };
@@ -79,6 +94,14 @@ let lookedAtDistance = Infinity;
 let selectedSlot = 0;
 let openMenu = null;
 let canCookAtCampfire = false;
+let buildMode = false;
+let selectedBuildType = null;
+let buildRotation = 0;
+let buildPreview = null;
+let buildPreviewPlacement = null;
+let nextBuildingId = 0;
+let deerGroups = [];
+let wolfPacks = [];
 let flashlightOn = false;
 let flashlightLight;
 const interactionRaycaster = new THREE.Raycaster();
@@ -365,10 +388,10 @@ function createWorld() {
     }
 }
 
-function randomForestPosition() {
+function randomForestPosition(minimumRadius = 12) {
     for (let attempt = 0; attempt < 120; attempt++) {
         const angle = Math.random() * Math.PI * 2;
-        const radius = 12 + Math.random() * 150;
+        const radius = minimumRadius + Math.random() * (150 - minimumRadius);
         const x = Math.cos(angle) * radius;
         const z = Math.sin(angle) * radius;
         const nearPond = Math.hypot(x - 25, z - 8) < 10;
@@ -376,6 +399,495 @@ function randomForestPosition() {
         if (!nearPond && !nearSpawn) return { x, z };
     }
     return { x: (Math.random() - 0.5) * 100, z: (Math.random() - 0.5) * 100 };
+}
+
+function formatBuildingCost(piece) {
+    return [
+        piece.wood ? `${piece.wood} wood` : '',
+        piece.stone ? `${piece.stone} stone` : '',
+        piece.flint ? `${piece.flint} flint` : ''
+    ].filter(Boolean).join(' · ');
+}
+
+function renderBuildingOptions() {
+    const recipes = document.querySelector('#building-recipes');
+    const options = document.querySelector('#build-piece-options');
+    recipes.replaceChildren();
+    options.replaceChildren();
+
+    for (const piece of buildingPieces) {
+        const recipe = document.createElement('div');
+        recipe.className = 'crafting-row building-recipe-row';
+        const detail = document.createElement('div');
+        const name = document.createElement('strong');
+        name.textContent = piece.name;
+        const cost = document.createElement('small');
+        cost.textContent = formatBuildingCost(piece);
+        detail.append(name, cost);
+        const craftButton = document.createElement('button');
+        craftButton.className = 'action-button';
+        craftButton.type = 'button';
+        craftButton.dataset.craftPiece = piece.type;
+        craftButton.innerHTML = `CRAFT <span>Owned: <b data-piece-count="${piece.type}">0</b></span>`;
+        craftButton.addEventListener('click', () => craftBuildingPiece(piece));
+        recipe.append(detail, craftButton);
+        recipes.append(recipe);
+
+        const option = document.createElement('div');
+        option.className = 'build-piece-option';
+        option.dataset.buildPieceOption = piece.type;
+        option.textContent = `${piece.hotkey} · ${piece.name} (0)`;
+        options.append(option);
+    }
+}
+
+function updateBuildingCounts() {
+    for (const piece of buildingPieces) {
+        const count = buildingInventory[piece.type];
+        const recipeButton = document.querySelector(`[data-craft-piece="${piece.type}"]`);
+        recipeButton.disabled = inventory.wood < piece.wood ||
+            inventory.stone < piece.stone ||
+            inventory.flint < (piece.flint ?? 0);
+        document.querySelector(`[data-piece-count="${piece.type}"]`).textContent = String(count);
+        const option = document.querySelector(`[data-build-piece-option="${piece.type}"]`);
+        option.textContent = `${piece.hotkey} · ${piece.name} (${count})`;
+        option.classList.toggle('selected', buildMode && selectedBuildType === piece.type);
+        option.classList.toggle('unavailable', count === 0);
+    }
+}
+
+function craftBuildingPiece(piece) {
+    if (inventory.wood < piece.wood || inventory.stone < piece.stone || inventory.flint < (piece.flint ?? 0)) {
+        showToast(`Requires ${formatBuildingCost(piece)}`);
+        return;
+    }
+    inventory.wood -= piece.wood;
+    inventory.stone -= piece.stone;
+    inventory.flint -= piece.flint ?? 0;
+    buildingInventory[piece.type]++;
+    showToast(`${piece.name} crafted`);
+    playTone(440);
+    updateHud();
+}
+
+function addBuildingBox(group, geometry, material, x, y, z) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...geometry), material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+}
+
+function createBuildingPiece(type, preview = false) {
+    const node = new THREE.Group();
+    const materials = preview
+        ? [new THREE.MeshBasicMaterial({ color: 0x55d878, transparent: true, opacity: 0.38, depthWrite: false })]
+        : [
+            new THREE.MeshStandardMaterial({ color: 0x795b39, roughness: 0.94 }),
+            new THREE.MeshStandardMaterial({ color: 0x66685f, roughness: 0.98 }),
+            new THREE.MeshStandardMaterial({ color: 0xb8c9ca, roughness: 0.3, metalness: 0.1, transparent: true, opacity: 0.36 })
+        ];
+    const wood = materials[0];
+    const stone = preview ? wood : materials[1];
+    const glass = preview ? wood : materials[2];
+    let pivot = null;
+    let movingPanel = null;
+
+    if (type === 'foundation') {
+        addBuildingBox(node, [4, 0.24, 4], stone, 0, 0.12, 0);
+    } else if (type === 'wall' || type === 'roof') {
+        addBuildingBox(node, type === 'wall' ? [4, 2.5, 0.18] : [4, 0.18, 4], wood,
+            0, type === 'wall' ? 1.25 : 2.72, 0);
+    } else if (type === 'doorframe') {
+        addBuildingBox(node, [1.2, 2.5, 0.18], wood, -1.4, 1.25, 0);
+        addBuildingBox(node, [1.2, 2.5, 0.18], wood, 1.4, 1.25, 0);
+        addBuildingBox(node, [0.18, 2.4, 0.18], wood, -0.72, 1.2, 0);
+        addBuildingBox(node, [0.18, 2.4, 0.18], wood, 0.72, 1.2, 0);
+        addBuildingBox(node, [1.62, 0.2, 0.18], wood, 0, 2.3, 0);
+    } else if (type === 'window') {
+        addBuildingBox(node, [0.18, 2.5, 0.18], wood, -1.72, 1.25, 0);
+        addBuildingBox(node, [0.18, 2.5, 0.18], wood, 1.72, 1.25, 0);
+        addBuildingBox(node, [3.62, 0.18, 0.18], wood, 0, 2.4, 0);
+        addBuildingBox(node, [3.62, 0.18, 0.18], wood, 0, 0.1, 0);
+        addBuildingBox(node, [3.35, 1.9, 0.04], glass, 0, 1.25, 0);
+    } else if (type === 'door' || type === 'gate') {
+        const width = type === 'door' ? 1.3 : 1.8;
+        const height = type === 'door' ? 2.2 : 1.25;
+        pivot = new THREE.Group();
+        pivot.position.x = -width / 2;
+        movingPanel = addBuildingBox(pivot, [width, height, 0.12], wood, width / 2, height / 2, 0);
+        if (type === 'gate') {
+            addBuildingBox(pivot, [width, 0.1, 0.14], stone, width / 2, height * 0.72, 0);
+            addBuildingBox(pivot, [width, 0.1, 0.14], stone, width / 2, height * 0.3, 0);
+        }
+        node.add(pivot);
+    } else if (type === 'stairs') {
+        for (let step = 0; step < 6; step++) {
+            addBuildingBox(node, [1.5, 0.06, 0.42], wood, 0, 0.03 + step * 0.045, 1.05 - step * 0.38);
+        }
+    } else if (type === 'fencePost') {
+        addBuildingBox(node, [0.2, 1.3, 0.2], wood, 0, 0.65, 0);
+    } else if (type === 'fenceSection') {
+        addBuildingBox(node, [2, 0.11, 0.12], wood, 0, 0.9, 0);
+        addBuildingBox(node, [2, 0.11, 0.12], wood, 0, 0.35, 0);
+    }
+    return { node, pivot, movingPanel };
+}
+
+function nearStaticObstacle(x, z, halfX, halfZ, ignoreBuilding = false) {
+    return colliders.some(collider => {
+        if (collider.active === false || (ignoreBuilding && collider.building)) return false;
+        const overlapX = halfX + (collider.halfX ?? collider.radius ?? 0);
+        const overlapZ = halfZ + (collider.halfZ ?? collider.radius ?? 0);
+        return Math.abs(x - collider.x) < overlapX && Math.abs(z - collider.z) < overlapZ;
+    });
+}
+
+function buildingFootprintOverlaps(x, z, halfX, halfZ, excludedTypes = []) {
+    return buildings.some(building => !excludedTypes.includes(building.type) &&
+        (building.colliders ?? []).some(collider => collider.active !== false &&
+            Math.abs(x - collider.x) < halfX + collider.halfX &&
+            Math.abs(z - collider.z) < halfZ + collider.halfZ));
+}
+
+function animalsInsideFoundation(foundation) {
+    return [...deer, ...wolves, ...foxes, ...rabbits].some(animal =>
+        animalIsAlive(animal) &&
+        Math.abs(animal.x - foundation.x) < 1.8 &&
+        Math.abs(animal.z - foundation.z) < 1.8);
+}
+
+function animalIsAlive(animal) {
+    return !animal.defeated &&
+        animal.active !== false &&
+        !animal.node?.userData.resourceTarget?.defeated &&
+        !animal.animal?.userData.resourceTarget?.defeated;
+}
+
+function getFoundationEdge(point, preferredYaw = null) {
+    let best = null;
+    for (const foundation of buildings.filter(building => building.type === 'foundation')) {
+        const edges = [
+            { side: 'north', x: foundation.x, z: foundation.z - 2, yaw: 0 },
+            { side: 'south', x: foundation.x, z: foundation.z + 2, yaw: 0 },
+            { side: 'west', x: foundation.x - 2, z: foundation.z, yaw: Math.PI / 2 },
+            { side: 'east', x: foundation.x + 2, z: foundation.z, yaw: Math.PI / 2 }
+        ];
+        for (const edge of edges) {
+            if (preferredYaw !== null && Math.abs(Math.sin(edge.yaw - preferredYaw)) > 0.1) continue;
+            const distance = Math.hypot(point.x - edge.x, point.z - edge.z);
+            if (!best || distance < best.distance) best = { ...edge, foundation, distance };
+        }
+    }
+    return best;
+}
+
+function getFenceSpan(point, rotation) {
+    let best = null;
+    const seen = new Set();
+    for (const post of buildings.filter(building => building.type === 'fencePost')) {
+        const offsets = rotation % Math.PI === 0 ? [[2, 0], [-2, 0]] : [[0, 2], [0, -2]];
+        for (const [dx, dz] of offsets) {
+            const other = buildings.find(candidate => candidate.type === 'fencePost' &&
+                Math.hypot(candidate.x - (post.x + dx), candidate.z - (post.z + dz)) < 0.1);
+            if (!other) continue;
+            const pairKey = [post.id, other.id].sort((a, b) => a - b).join(':');
+            if (seen.has(pairKey)) continue;
+            seen.add(pairKey);
+            const midpoint = { x: (post.x + other.x) / 2, z: (post.z + other.z) / 2 };
+            const distance = Math.hypot(point.x - midpoint.x, point.z - midpoint.z);
+            if (!best || distance < best.distance) best = { x: midpoint.x, z: midpoint.z, yaw: rotation, post, other, distance };
+        }
+    }
+    return best;
+}
+
+function getBuildingPlacement(type, point) {
+    const placement = { x: point.x, y: 0, z: point.z, yaw: buildRotation, valid: false, foundation: null, slot: null };
+    if (Math.hypot(point.x - player.x, point.z - player.z) > 10) return placement;
+    if (Math.hypot(point.x - 25, point.z - 8) < 9) return placement;
+
+    if (type === 'foundation') {
+        placement.x = Math.round(point.x / 4) * 4;
+        placement.z = Math.round(point.z / 4) * 4;
+        placement.valid = !nearStaticObstacle(placement.x, placement.z, 1.8, 1.8) &&
+            Math.hypot(placement.x - player.x, placement.z - player.z) > 2.4 &&
+            !animalsInsideFoundation(placement) &&
+            !buildings.some(building => building.type === 'foundation' &&
+                Math.hypot(placement.x - building.x, placement.z - building.z) < 3.9);
+    } else if (['wall', 'doorframe', 'window', 'door', 'roof', 'stairs'].includes(type)) {
+        const edge = getFoundationEdge(point, type === 'roof' ? null : buildRotation);
+        if (!edge || edge.distance > 3.2) return placement;
+        placement.foundation = edge.foundation;
+        placement.x = edge.x;
+        placement.z = edge.z;
+        placement.yaw = edge.yaw;
+        placement.slot = edge.side;
+        const content = edge.foundation.slots[edge.side];
+        if (type === 'roof') {
+            placement.y = 2.6;
+            placement.x = edge.foundation.x;
+            placement.z = edge.foundation.z;
+            placement.yaw = edge.foundation.yaw;
+            placement.valid = !edge.foundation.roof;
+        } else if (type === 'stairs') {
+            const outward = {
+                north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0]
+            }[edge.side];
+            placement.x += outward[0] * 1.45;
+            placement.z += outward[1] * 1.45;
+            placement.yaw = Math.atan2(outward[0], outward[1]);
+            placement.valid = !edge.foundation.stairs?.includes(edge.side) &&
+                !buildings.some(building => building.type === 'stairs' &&
+                    Math.hypot(building.x - placement.x, building.z - placement.z) < 1) &&
+                !nearStaticObstacle(placement.x, placement.z, 0.7, 0.8);
+        } else if (type === 'door') {
+            placement.valid = content?.type === 'doorframe' && !content.door;
+        } else {
+            const completesEnclosure = ['north', 'south', 'east', 'west']
+                .every(side => side === edge.side || Boolean(edge.foundation.slots[side]));
+            const wallAnchorOccupied = buildings.some(building =>
+                ['wall', 'doorframe', 'window'].includes(building.type) &&
+                Math.hypot(building.x - edge.x, building.z - edge.z) < 0.2);
+            const vertical = Math.abs(Math.sin(edge.yaw)) > 0.5;
+            const fenceOverlap = buildings.some(building =>
+                ['fenceSection', 'gate'].includes(building.type) &&
+                (building.colliders ?? []).some(collider =>
+                    Math.abs(edge.x - collider.x) < (vertical ? 0.18 : 2) + collider.halfX &&
+                    Math.abs(edge.z - collider.z) < (vertical ? 2 : 0.18) + collider.halfZ));
+            placement.valid = !content &&
+                !wallAnchorOccupied &&
+                !fenceOverlap &&
+                !(completesEnclosure && animalsInsideFoundation(edge.foundation));
+        }
+    } else if (type === 'fencePost') {
+        placement.x = Math.round(point.x);
+        placement.z = Math.round(point.z);
+        placement.valid = !buildings.some(building => building.type === 'fencePost' &&
+            Math.hypot(placement.x - building.x, placement.z - building.z) < 0.8) &&
+            !nearStaticObstacle(placement.x, placement.z, 0.25, 0.25);
+    } else if (type === 'fenceSection' || type === 'gate') {
+        const span = getFenceSpan(point, buildRotation);
+        if (!span || span.distance > 2) return placement;
+        placement.x = span.x;
+        placement.z = span.z;
+        placement.yaw = span.yaw;
+        placement.posts = [span.post, span.other];
+        const blocked = buildings.some(building =>
+            (building.type === 'fenceSection' || building.type === 'gate') &&
+            Math.hypot(building.x - span.x, building.z - span.z) < 0.2);
+        const vertical = Math.abs(Math.sin(placement.yaw)) > 0.5;
+        const halfX = vertical ? 0.16 : 1;
+        const halfZ = vertical ? 1 : 0.16;
+        placement.valid = !blocked &&
+            !nearStaticObstacle(placement.x, placement.z, halfX, halfZ, true) &&
+            !buildingFootprintOverlaps(placement.x, placement.z, halfX, halfZ, ['fencePost']);
+    }
+    if (placement.valid &&
+        (Math.hypot(placement.x - player.x, placement.z - player.z) > 10 ||
+            Math.hypot(placement.x - 25, placement.z - 8) < 9)) {
+        placement.valid = false;
+    }
+    return placement;
+}
+
+function updateBuildPreview() {
+    if (!buildMode || !selectedBuildType || !buildPreview) return;
+    camera.updateMatrixWorld(true);
+    interactionRaycaster.setFromCamera(screenCenter, camera);
+    const point = new THREE.Vector3();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hit = interactionRaycaster.ray.intersectPlane(groundPlane, point);
+    if (!hit || point.distanceTo(camera.position) > 14) {
+        point.set(player.x - Math.sin(yaw) * 5, 0, player.z - Math.cos(yaw) * 5);
+    }
+    buildPreviewPlacement = getBuildingPlacement(selectedBuildType, point);
+    buildPreview.node.position.set(
+        buildPreviewPlacement.x,
+        buildPreviewPlacement.y,
+        buildPreviewPlacement.z
+    );
+    buildPreview.node.rotation.y = buildPreviewPlacement.yaw;
+    for (const mesh of buildPreview.node.children.flatMap(child => child.isMesh ? [child] : child.children.filter(item => item.isMesh))) {
+        mesh.material.color.set(buildPreviewPlacement.valid ? 0x55d878 : 0xf05a54);
+    }
+}
+
+function selectBuildPiece(type) {
+    if (buildingInventory[type] < 1) {
+        showToast(`Craft a ${buildingPieces.find(piece => piece.type === type).name} first`);
+        return;
+    }
+    selectedBuildType = type;
+    if (buildPreview) {
+        scene.remove(buildPreview.node);
+        disposeBuildingNode(buildPreview.node);
+        buildPreview = null;
+    }
+    buildPreview = createBuildingPiece(type, true);
+    scene.add(buildPreview.node);
+    updateBuildPreview();
+    updateBuildingCounts();
+}
+
+function beginBuildingMode() {
+    if (buildMode) {
+        cancelBuildingMode();
+        return;
+    }
+    if (!buildingPieces.some(piece => buildingInventory[piece.type] > 0)) {
+        showToast('Craft a building piece in the backpack first');
+        return;
+    }
+    keys.clear();
+    buildMode = true;
+    selectedBuildType = buildingPieces.find(piece => buildingInventory[piece.type] > 0).type;
+    document.querySelector('#build-mode-panel').hidden = false;
+    selectBuildPiece(selectedBuildType);
+    updateBuildingCounts();
+}
+
+function cancelBuildingMode() {
+    if (!buildMode) return;
+    buildMode = false;
+    keys.clear();
+    if (buildPreview) {
+        scene.remove(buildPreview.node);
+        disposeBuildingNode(buildPreview.node);
+    }
+    buildPreview = null;
+    buildPreviewPlacement = null;
+    document.querySelector('#build-mode-panel').hidden = true;
+    updateBuildingCounts();
+}
+
+function disposeBuildingNode(node) {
+    const geometries = new Set();
+    const materials = new Set();
+    node.traverse(object => {
+        if (!object.isMesh) return;
+        geometries.add(object.geometry);
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+            materials.add(material);
+        }
+    });
+    geometries.forEach(geometry => geometry.dispose());
+    materials.forEach(material => material.dispose());
+}
+
+function createPlacedBuilding(type, placement) {
+    const piece = createBuildingPiece(type);
+    const building = {
+        id: nextBuildingId++,
+        type,
+        x: placement.x,
+        y: placement.y,
+        z: placement.z,
+        yaw: placement.yaw,
+        node: piece.node,
+        pivot: piece.pivot,
+        targetOpen: false,
+        slots: {},
+        stairs: []
+    };
+    piece.node.position.set(building.x, building.y, building.z);
+    piece.node.rotation.y = building.yaw;
+    scene.add(piece.node);
+    buildings.push(building);
+
+    if (type === 'foundation') return building;
+    if (type === 'wall' || type === 'doorframe' || type === 'window') {
+        placement.foundation.slots[placement.slot] = building;
+        if (type === 'wall' || type === 'window') {
+            addBuildingCollider(building, type === 'wall' ? 2 : 1.85, 0.18);
+        } else {
+            addBuildingCollider(building, 0.6, 0.18, -1.4);
+            addBuildingCollider(building, 0.6, 0.18, 1.4);
+        }
+    } else if (type === 'door') {
+        placement.foundation.slots[placement.slot].door = building;
+        addBuildingCollider(building, 0.65, 0.16);
+        attachDoorInteraction(building, piece.movingPanel);
+    } else if (type === 'roof') {
+        placement.foundation.roof = building;
+    } else if (type === 'stairs') {
+        placement.foundation.stairs ??= [];
+        placement.foundation.stairs.push(placement.slot);
+    } else if (type === 'fencePost') {
+        addBuildingCollider(building, 0.2, 0.2);
+    } else {
+        addBuildingCollider(building, 1, 0.16);
+        if (type === 'gate') attachDoorInteraction(building, piece.movingPanel);
+    }
+    return building;
+}
+
+function addBuildingCollider(building, halfWidth, thickness, offsetX = 0) {
+    const rotated = Math.abs(Math.sin(building.yaw)) > 0.5;
+    const collider = {
+        x: building.x + Math.cos(building.yaw) * offsetX,
+        z: building.z - Math.sin(building.yaw) * offsetX,
+        halfX: rotated ? thickness : halfWidth,
+        halfZ: rotated ? halfWidth : thickness,
+        active: true,
+        building: true,
+        blocksAnimals: true
+    };
+    building.colliders ??= [];
+    building.colliders.push(collider);
+    building.collider ??= collider;
+    colliders.push(collider);
+}
+
+function attachDoorInteraction(building, panel) {
+    const target = { kind: 'buildingDoor', active: true, building };
+    panel.userData.resourceTarget = target;
+    interactiveMeshes.push(panel);
+    building.interactionTarget = target;
+}
+
+function placeBuildingPiece() {
+    if (!buildMode || !selectedBuildType || buildingInventory[selectedBuildType] < 1) return;
+    updateBuildPreview();
+    if (!buildPreviewPlacement?.valid) {
+        showToast('This piece cannot be placed here');
+        return;
+    }
+    const placement = { ...buildPreviewPlacement };
+    createPlacedBuilding(selectedBuildType, placement);
+    buildingInventory[selectedBuildType]--;
+    showToast(`${buildingPieces.find(piece => piece.type === selectedBuildType).name} placed`);
+    playTone(520);
+    updateHud();
+    if (buildingInventory[selectedBuildType] === 0) {
+        selectedBuildType = null;
+        scene.remove(buildPreview.node);
+        disposeBuildingNode(buildPreview.node);
+        buildPreview = null;
+        if (!buildingPieces.some(piece => buildingInventory[piece.type] > 0)) cancelBuildingMode();
+    }
+}
+
+function toggleBuildingDoor(target) {
+    const building = target.building;
+    if (!building?.collider) return;
+    const closing = building.targetOpen;
+    if (closing && doorOccupied(building)) {
+        showToast('Move clear of the doorway first');
+        return;
+    }
+    building.targetOpen = !building.targetOpen;
+    building.collider.active = !building.targetOpen;
+    showToast(`${building.type === 'gate' ? 'Gate' : 'Door'} ${building.targetOpen ? 'opening' : 'closing'}`);
+}
+
+function doorOccupied(building) {
+    const inBounds = (x, z, radius) => Math.abs(x - building.x) < (building.collider.halfX + radius) &&
+        Math.abs(z - building.z) < (building.collider.halfZ + radius);
+    if (inBounds(player.x, player.z, 0.3)) return true;
+    return [...deer, ...wolves, ...foxes, ...rabbits].some(animal =>
+        animalIsAlive(animal) && inBounds(animal.x, animal.z, 0.35));
 }
 
 function createPickup(type, x, z, subtype = 'log', pickupAmount = 1) {
@@ -761,6 +1273,7 @@ function createDeer(x, z, hasAntlers = false) {
     });
     interactiveMeshes.push(...animal.children.filter(child => child.isMesh));
     deer.push(target);
+    return target;
 }
 
 function addAnimalLegs(node, furMaterial, pawMaterial, options) {
@@ -882,7 +1395,8 @@ function createWolf(x, z) {
     const wolfState = {
         node: wolf, x, z, targetX: x, targetZ: z, heading: Math.PI,
         nextDecision: elapsed + Math.random() * 4, phase: Math.random() * 6,
-        kind: 'wolf', legs, body, headPivot, tailPivot, ears
+        kind: 'wolf', legs, body, headPivot, tailPivot, ears,
+        lastGrowl: elapsed + Math.random() * 4
     };
     wolves.push(wolfState);
     registerAnimalTarget(wolf, 'wolf', 3).simulation = wolfState;
@@ -1095,13 +1609,59 @@ function createBird(x, z) {
 }
 
 function populateWildlife() {
-    for (let i = 0; i < 8; i++) {
-        const point = randomForestPosition();
-        createDeer(point.x, point.z, i % 3 === 0);
+    for (let groupIndex = 0; groupIndex < 2; groupIndex++) {
+        const point = randomForestPosition(20);
+        const group = {
+            id: groupIndex,
+            members: [],
+            anchorX: point.x,
+            anchorZ: point.z
+        };
+        deerGroups.push(group);
+        const groupSize = 2 + Math.floor(Math.random() * 7);
+        for (let i = 0; i < groupSize; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 2 + Math.random() * 5;
+            const member = createDeer(
+                point.x + Math.cos(angle) * radius,
+                point.z + Math.sin(angle) * radius,
+                i % 3 === 0
+            );
+            member.group = group;
+            member.groupIndex = i;
+            group.members.push(member);
+        }
     }
-    for (let i = 0; i < 7; i++) {
-        const point = randomForestPosition();
-        createWolf(point.x, point.z);
+    for (let packIndex = 0; packIndex < 2; packIndex++) {
+        const point = randomForestPosition(30);
+        const pack = {
+            id: packIndex,
+            members: [],
+            anchorX: point.x,
+            anchorZ: point.z,
+            targetX: point.x,
+            targetZ: point.z,
+            alertedUntil: 0,
+            nextDecision: elapsed + 2 + Math.random() * 4,
+            attackReadyAt: 0,
+            nextHowl: elapsed + 18 + Math.random() * 18,
+            nextGrowl: 0,
+            lastDeerAlert: 0
+        };
+        wolfPacks.push(pack);
+        const packSize = 2 + Math.floor(Math.random() * 4);
+        for (let i = 0; i < packSize; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 2 + Math.random() * 4;
+            createWolf(
+                point.x + Math.cos(angle) * radius,
+                point.z + Math.sin(angle) * radius
+            );
+            const member = wolves[wolves.length - 1];
+            member.pack = pack;
+            member.packIndex = i;
+            pack.members.push(member);
+        }
     }
     for (let i = 0; i < 10; i++) {
         const point = randomForestPosition();
@@ -1449,6 +2009,8 @@ function updateInteractionHint() {
         }
     } else if (lookedAtTarget?.kind === 'campfire') {
         hint.textContent = 'Press E to cook raw meat at the campfire.';
+    } else if (lookedAtTarget?.kind === 'buildingDoor') {
+        hint.textContent = `Press E to ${lookedAtTarget.building.targetOpen ? 'close' : 'open'} the ${lookedAtTarget.building.type === 'gate' ? 'gate' : 'door'}.`;
     } else if (['deer', 'wolf', 'fox', 'rabbit', 'bird'].includes(lookedAtTarget?.kind)) {
         hint.textContent = `Select axe (1) and press E to scare off or hunt ${lookedAtTarget.kind} (${lookedAtTarget.health} health).`;
     } else if (pondDistance < 8) {
@@ -1568,14 +2130,10 @@ function damageAnimal(target) {
     target.health = Math.max(0, target.health - 10);
     swingProgress = 0;
     playToolSound('wood');
-    if (target.kind === 'deer' && target.health > 0) {
-        const awayX = target.x - player.x;
-        const awayZ = target.z - player.z;
-        const length = Math.max(0.01, Math.hypot(awayX, awayZ));
-        target.targetX = THREE.MathUtils.clamp(target.x + awayX / length * 18, -195, 195);
-        target.targetZ = THREE.MathUtils.clamp(target.z + awayZ / length * 18, -195, 195);
-        target.nextDecision = elapsed + 4;
-        target.fleeing = true;
+    if (target.kind === 'deer') {
+        frightenDeerGroup(target, player.x, player.z);
+    } else if (target.kind === 'wolf' && target.simulation && target.health > 0) {
+        target.simulation.pack.alertedUntil = elapsed + 12;
     } else if (target.simulation && target.health > 0) {
         const state = target.simulation;
         const awayX = state.x - player.x;
@@ -1604,6 +2162,10 @@ function damageAnimal(target) {
 
 function collectNearby() {
     if (lookedAtTarget?.active && lookedAtDistance <= 4.5) {
+        if (lookedAtTarget.kind === 'buildingDoor') {
+            toggleBuildingDoor(lookedAtTarget);
+            return;
+        }
         if (lookedAtTarget.kind === 'campfire') {
             openBackpack('crafting', true);
             return;
@@ -1671,6 +2233,7 @@ function updateHud() {
             ? inventory.flashlight === 0
             : index === 3;
     });
+    updateBuildingCounts();
 }
 
 function eatBerries() {
@@ -1843,6 +2406,11 @@ function updateSurvival(delta, sprinting) {
 }
 
 function movePlayer(delta) {
+    if (buildMode) {
+        camera.position.set(player.x, player.eyeHeight, player.z);
+        camera.rotation.set(pitch, yaw, 0, 'YXZ');
+        return false;
+    }
     const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
     const strafe = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
     const movement = new THREE.Vector2(strafe, forward);
@@ -1974,7 +2542,7 @@ function updateSmallAnimal(animal, delta, speed, hostile) {
         if (playerDistance < 1.25) {
             survival.health = Math.max(0, survival.health - delta * 5);
         }
-    } else if (elapsed >= animal.nextDecision) {
+    } else if (!animal.pack && elapsed >= animal.nextDecision) {
         const angle = Math.random() * Math.PI * 2;
         const radius = 4 + Math.random() * 12;
         animal.targetX = THREE.MathUtils.clamp(animal.x + Math.cos(angle) * radius, -195, 195);
@@ -1987,9 +2555,16 @@ function updateSmallAnimal(animal, delta, speed, hostile) {
     let currentSpeed = 0;
     if (distance > 0.25) {
         const step = Math.min(distance, speed * delta);
-        animal.x += dx / distance * step;
-        animal.z += dz / distance * step;
-        currentSpeed = delta > 0 ? step / delta : 0;
+        const nextX = animal.x + dx / distance * step;
+        const nextZ = animal.z + dz / distance * step;
+        if (canAnimalMove(nextX, nextZ, 0.38)) {
+            animal.x = nextX;
+            animal.z = nextZ;
+            currentSpeed = delta > 0 ? step / delta : 0;
+        } else {
+            animal.targetX = animal.x;
+            animal.targetZ = animal.z;
+        }
         const targetHeading = Math.atan2(dx, dz);
         let headingDelta = THREE.MathUtils.euclideanModulo(targetHeading - animal.heading + Math.PI, Math.PI * 2) - Math.PI;
         animal.heading += headingDelta * (1 - Math.exp(-delta * 4));
@@ -2018,6 +2593,114 @@ function updateSmallAnimal(animal, delta, speed, hostile) {
     }
 }
 
+function canAnimalMove(x, z, radius) {
+    if (buildings.some(foundation => foundation.type === 'foundation' &&
+        ['north', 'south', 'east', 'west'].every(side => foundation.slots[side]) &&
+        Math.abs(x - foundation.x) < 1.8 && Math.abs(z - foundation.z) < 1.8)) return false;
+    return !colliders.some(collider => collider.active !== false && collider.blocksAnimals &&
+        Math.abs(x - collider.x) < collider.halfX + radius &&
+        Math.abs(z - collider.z) < collider.halfZ + radius);
+}
+
+function frightenDeerGroup(deerTarget, threatX, threatZ) {
+    const members = deerTarget.group?.members ?? [deerTarget];
+    for (const member of members) {
+        if (member.defeated) continue;
+        const awayX = member.x - threatX;
+        const awayZ = member.z - threatZ;
+        const length = Math.max(0.01, Math.hypot(awayX, awayZ));
+        const spread = (member.groupIndex ?? 0) * 0.65;
+        const angle = Math.atan2(awayZ, awayX) + spread;
+        member.targetX = THREE.MathUtils.clamp(member.x + Math.cos(angle) * 22, -195, 195);
+        member.targetZ = THREE.MathUtils.clamp(member.z + Math.sin(angle) * 22, -195, 195);
+        member.fleeUntil = elapsed + 7;
+        member.nextDecision = member.fleeUntil;
+        member.fleeing = true;
+    }
+}
+
+function playWolfCall(howling, x, z) {
+    if (!audioContext || !settings.soundEnabled) return;
+    const now = audioContext.currentTime;
+    const distance = Math.hypot(player.x - x, player.z - z);
+    const volume = Math.max(0.08, 1 - distance / 90);
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const filter = audioContext.createBiquadFilter();
+    oscillator.type = howling ? 'triangle' : 'sawtooth';
+    oscillator.frequency.setValueAtTime(howling ? 310 : 145, now);
+    oscillator.frequency.exponentialRampToValueAtTime(howling ? 190 : 82, now + (howling ? 1.1 : 0.38));
+    filter.type = 'lowpass';
+    filter.frequency.value = howling ? 620 : 360;
+    gain.gain.setValueAtTime((howling ? 0.045 : 0.035) * volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (howling ? 1.15 : 0.42));
+    oscillator.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(now);
+    oscillator.stop(now + (howling ? 1.2 : 0.45));
+}
+
+function updateWolfPacks(delta) {
+    for (const pack of wolfPacks) {
+        const members = pack.members.filter(member => !member.node.userData.resourceTarget?.defeated);
+        if (!members.length) continue;
+        const centerX = members.reduce((sum, member) => sum + member.x, 0) / members.length;
+        const centerZ = members.reduce((sum, member) => sum + member.z, 0) / members.length;
+        const playerDistance = Math.hypot(player.x - centerX, player.z - centerZ);
+        const wasAlerted = pack.alertedUntil > elapsed;
+
+        if (gameStarted && playerDistance < 24) pack.alertedUntil = elapsed + 12;
+        const alerted = pack.alertedUntil > elapsed;
+        if (alerted && !wasAlerted) playWolfCall(false, centerX, centerZ);
+
+        const nearbyDeer = deer.find(target => !target.defeated &&
+            Math.hypot(target.x - centerX, target.z - centerZ) < 10);
+        if (nearbyDeer && elapsed >= pack.lastDeerAlert) {
+            frightenDeerGroup(nearbyDeer, centerX, centerZ);
+            pack.lastDeerAlert = elapsed + 5;
+        }
+
+        if (gameStarted && !alerted && elapsed >= pack.nextHowl) {
+            playWolfCall(true, centerX, centerZ);
+            pack.nextHowl = elapsed + 24 + Math.random() * 24;
+        }
+        if (alerted && playerDistance < 8 && elapsed >= pack.nextGrowl) {
+            playWolfCall(false, centerX, centerZ);
+            pack.nextGrowl = elapsed + 5;
+        }
+
+        if (alerted) {
+            const dx = centerX - player.x;
+            const dz = centerZ - player.z;
+            const length = Math.max(0.01, Math.hypot(dx, dz));
+            pack.targetX = player.x + dx / length * 3.2;
+            pack.targetZ = player.z + dz / length * 3.2;
+            const closestWolf = Math.min(...members.map(member => Math.hypot(player.x - member.x, player.z - member.z)));
+            if (closestWolf < 1.55 && elapsed >= pack.attackReadyAt) {
+                survival.health = Math.max(0, survival.health - 7);
+                pack.attackReadyAt = elapsed + 1.35;
+                showToast('A wolf lunges from the pack!');
+            }
+        } else if (elapsed >= pack.nextDecision) {
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 5 + Math.random() * 12;
+            pack.targetX = THREE.MathUtils.clamp(pack.anchorX + Math.cos(angle) * radius, -190, 190);
+            pack.targetZ = THREE.MathUtils.clamp(pack.anchorZ + Math.sin(angle) * radius, -190, 190);
+            pack.nextDecision = elapsed + 7 + Math.random() * 7;
+        }
+
+        members.forEach((member, index) => {
+            const angle = elapsed * 0.16 + index * Math.PI * 2 / members.length;
+            const radius = alerted ? 1.5 + (index % 2) * 0.8 : 2 + (index % 2);
+            member.targetX = pack.targetX + Math.cos(angle) * radius;
+            member.targetZ = pack.targetZ + Math.sin(angle) * radius;
+            member.nextDecision = elapsed + 1;
+            updateSmallAnimal(member, delta, alerted ? 2.8 : 1.45, false);
+        });
+    }
+}
+
 function updateWorld(delta, isRaining) {
     for (const { tree, phase, target } of swayingTrees) {
         if (target.state === 'standing') {
@@ -2027,22 +2710,26 @@ function updateWorld(delta, isRaining) {
     for (const pickup of pickups) {
         if (!pickup.collected && pickup.type === 'berries') pickup.group.rotation.y += delta * 0.08;
     }
+    for (const group of deerGroups) {
+        for (const animal of group.members) {
+            if (animal.defeated) continue;
+            if (animal.fleeing && elapsed >= animal.fleeUntil) animal.fleeing = false;
+            if (!animal.fleeing && elapsed >= animal.nextDecision) {
+                if (Math.random() < 0.24) {
+                    animal.targetX = animal.x;
+                    animal.targetZ = animal.z;
+                } else {
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = 2 + Math.random() * 8;
+                    animal.targetX = THREE.MathUtils.clamp(group.anchorX + Math.cos(angle) * radius, -190, 190);
+                    animal.targetZ = THREE.MathUtils.clamp(group.anchorZ + Math.sin(angle) * radius, -190, 190);
+                }
+                animal.nextDecision = elapsed + 4 + Math.random() * 6;
+            }
+        }
+    }
     for (const animal of deer) {
         if (animal.defeated) continue;
-        if (animal.fleeing && elapsed >= animal.nextDecision) animal.fleeing = false;
-        if (!animal.fleeing && elapsed >= animal.nextDecision) {
-            animal.fleeing = false;
-            if (Math.random() < 0.64) {
-                const angle = Math.random() * Math.PI * 2;
-                const radius = 3 + Math.random() * 9;
-                animal.targetX = animal.anchorX + Math.cos(angle) * radius;
-                animal.targetZ = animal.anchorZ + Math.sin(angle) * radius;
-            } else {
-                animal.targetX = animal.x;
-                animal.targetZ = animal.z;
-            }
-            animal.nextDecision = elapsed + 3 + Math.random() * 5;
-        }
 
         const dx = animal.targetX - animal.x;
         const dz = animal.targetZ - animal.z;
@@ -2051,8 +2738,15 @@ function updateWorld(delta, isRaining) {
         animal.speed = THREE.MathUtils.damp(animal.speed, targetSpeed, 2.2, delta);
         if (distance > 0.02) {
             const step = Math.min(distance, animal.speed * delta);
-            animal.x += dx / distance * step;
-            animal.z += dz / distance * step;
+            const nextX = animal.x + dx / distance * step;
+            const nextZ = animal.z + dz / distance * step;
+            if (canAnimalMove(nextX, nextZ, 0.48)) {
+                animal.x = nextX;
+                animal.z = nextZ;
+            } else {
+                animal.targetX = animal.x;
+                animal.targetZ = animal.z;
+            }
             const targetHeading = Math.atan2(dx, dz);
             let headingDelta = THREE.MathUtils.euclideanModulo(targetHeading - animal.heading + Math.PI, Math.PI * 2) - Math.PI;
             animal.heading += headingDelta * (1 - Math.exp(-delta * 3.5));
@@ -2070,7 +2764,7 @@ function updateWorld(delta, isRaining) {
         animal.headPivot.rotation.x = Math.sin(elapsed * 1.4 + animal.phase) * 0.025 + (animal.fleeing ? -0.12 : 0);
     }
 
-    for (const animal of wolves) updateSmallAnimal(animal, delta, 2.2, true);
+    updateWolfPacks(delta);
     for (const animal of foxes) updateSmallAnimal(animal, delta, 2.8, false);
     for (const animal of rabbits) updateSmallAnimal(animal, delta, 3.5, false);
     for (const bird of birds) {
@@ -2132,6 +2826,16 @@ function updateWorld(delta, isRaining) {
             playFireCrackle();
         }
     }
+    for (const building of buildings) {
+        if (!building.pivot) continue;
+        const targetAngle = building.targetOpen ? -Math.PI * 0.48 : 0;
+        building.pivot.rotation.y = THREE.MathUtils.damp(
+            building.pivot.rotation.y,
+            targetAngle,
+            5,
+            delta
+        );
+    }
     updateRain(delta, isRaining);
 }
 
@@ -2146,6 +2850,16 @@ function showGameMenu(menu) {
 function openBackpack(tab = 'inventory', atCampfire = false) {
     canCookAtCampfire = atCampfire;
     showGameMenu('backpack');
+    if (atCampfire) {
+        document.querySelectorAll('[data-crafting-category]').forEach(button => {
+            const selected = button.dataset.craftingCategory === 'survival';
+            button.classList.toggle('selected', selected);
+            button.setAttribute('aria-selected', String(selected));
+        });
+        document.querySelectorAll('[data-crafting-content]').forEach(content => {
+            content.hidden = content.dataset.craftingContent !== 'survival';
+        });
+    }
     document.querySelectorAll('[data-backpack-tab]').forEach(button => {
         const selected = button.dataset.backpackTab === tab;
         button.classList.toggle('selected', selected);
@@ -2210,6 +2924,7 @@ function startGame() {
 
 function returnToMenu() {
     gameStarted = false;
+    cancelBuildingMode();
     openMenu = null;
     canCookAtCampfire = false;
     backpackMenu.hidden = true;
@@ -2232,8 +2947,24 @@ function returnToMenu() {
     survival.thirst = 100;
     survival.stamina = 100;
     selectedSlot = 0;
+    buildRotation = 0;
     flashlightOn = false;
     for (const name of Object.keys(inventory)) inventory[name] = 0;
+    for (const type of Object.keys(buildingInventory)) buildingInventory[type] = 0;
+    for (const building of buildings) {
+        scene.remove(building.node);
+        disposeBuildingNode(building.node);
+        for (const collider of building.colliders ?? []) {
+            const index = colliders.indexOf(collider);
+            if (index >= 0) colliders.splice(index, 1);
+        }
+        if (building.interactionTarget) {
+            const index = interactiveMeshes.findIndex(mesh => mesh.userData.resourceTarget === building.interactionTarget);
+            if (index >= 0) interactiveMeshes.splice(index, 1);
+        }
+    }
+    buildings.length = 0;
+    nextBuildingId = 0;
     restoreHarvestables();
     for (const animal of deer) {
         animal.defeated = false;
@@ -2242,7 +2973,16 @@ function returnToMenu() {
         animal.meatDropped = false;
         animal.animal.rotation.z = 0;
         animal.animal.visible = true;
+        animal.fleeing = false;
+        animal.speed = 0;
     }
+    wolfPacks.forEach(pack => {
+        pack.alertedUntil = 0;
+        pack.attackReadyAt = 0;
+        pack.nextHowl = elapsed + 18 + Math.random() * 18;
+        pack.targetX = pack.anchorX;
+        pack.targetZ = pack.anchorZ;
+    });
     for (const group of [wolves, foxes, rabbits, birds]) {
         for (const animal of group) {
             const target = animal.node.userData.resourceTarget;
@@ -2251,6 +2991,8 @@ function returnToMenu() {
             target.meatDropped = false;
             target.health = target.maxHealth;
             animal.node.visible = true;
+            animal.fleeing = false;
+            animal.nextDecision = elapsed + 1 + Math.random() * 3;
         }
     }
     if (campfire) {
@@ -2277,6 +3019,7 @@ function animate() {
         const sprinting = movePlayer(delta);
         updateSurvival(delta, sprinting);
         updateInteractionHint();
+        updateBuildPreview();
     }
 
     updateDayAndWeather();
@@ -2310,6 +3053,19 @@ document.querySelectorAll('[data-backpack-tab]').forEach(button => {
         });
         document.querySelectorAll('[data-backpack-section]').forEach(section => {
             section.hidden = section.dataset.backpackSection !== tab;
+        });
+    });
+});
+document.querySelectorAll('[data-crafting-category]').forEach(button => {
+    button.addEventListener('click', () => {
+        const category = button.dataset.craftingCategory;
+        document.querySelectorAll('[data-crafting-category]').forEach(categoryButton => {
+            const selected = categoryButton === button;
+            categoryButton.classList.toggle('selected', selected);
+            categoryButton.setAttribute('aria-selected', String(selected));
+        });
+        document.querySelectorAll('[data-crafting-content]').forEach(content => {
+            content.hidden = content.dataset.craftingContent !== category;
         });
     });
 });
@@ -2358,6 +3114,11 @@ document.addEventListener('keydown', event => {
         }
     }
 
+    if (event.code === 'Escape' && buildMode) {
+        cancelBuildingMode();
+        return;
+    }
+
     if (event.code === 'Escape' && openMenu) {
         closeGameMenu();
         return;
@@ -2369,6 +3130,21 @@ document.addEventListener('keydown', event => {
     }
 
     if (!gameStarted || settingsPanel.hidden === false || instructionsPanel.hidden === false) return;
+    if (openMenu) return;
+    if (buildMode) {
+        if (event.code === 'KeyB' && !event.repeat) cancelBuildingMode();
+        if (event.code === 'KeyR' && !event.repeat) {
+            buildRotation = (buildRotation + Math.PI / 2) % (Math.PI * 2);
+            updateBuildPreview();
+        }
+        const piece = buildingPieces.find(candidate => candidate.hotkey === event.key);
+        if (piece && !event.repeat) selectBuildPiece(piece.type);
+        return;
+    }
+    if (event.code === 'KeyB' && !event.repeat) {
+        beginBuildingMode();
+        return;
+    }
     if (event.code === 'KeyI' && !event.repeat) {
         if (openMenu === 'backpack') closeGameMenu();
         else openBackpack();
@@ -2379,7 +3155,6 @@ document.addEventListener('keydown', event => {
         else openTaskMenu();
         return;
     }
-    if (openMenu) return;
     if (event.code === 'Space') event.preventDefault();
     keys.add(event.code);
     if (event.code === 'KeyE' && !event.repeat) collectNearby();
@@ -2396,6 +3171,21 @@ document.addEventListener('keydown', event => {
 document.addEventListener('keyup', event => keys.delete(event.code));
 window.addEventListener('blur', () => keys.clear());
 
+renderer.domElement.addEventListener('mousedown', event => {
+    if (!buildMode) return;
+    if (event.button === 0) {
+        event.preventDefault();
+        placeBuildingPiece();
+    } else if (event.button === 2) {
+        event.preventDefault();
+        cancelBuildingMode();
+    }
+});
+renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('contextmenu', event => {
+    if (buildMode) event.preventDefault();
+});
+
 document.addEventListener('mousemove', event => {
     if (document.pointerLockElement !== renderer.domElement) return;
     yaw -= event.movementX * 0.002 * settings.sensitivity;
@@ -2405,7 +3195,7 @@ document.addEventListener('mousemove', event => {
 
 document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === renderer.domElement;
-    if (gameStarted && !locked && !openMenu) {
+    if (gameStarted && !locked && !openMenu && !buildMode) {
         keys.clear();
         pauseScreen.hidden = false;
     } else if (locked) {
@@ -2414,7 +3204,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 renderer.domElement.addEventListener('click', () => {
-    if (gameStarted && document.pointerLockElement !== renderer.domElement) requestPointerLock();
+    if (!buildMode && gameStarted && document.pointerLockElement !== renderer.domElement) requestPointerLock();
 });
 
 window.addEventListener('resize', () => {
@@ -2425,6 +3215,7 @@ window.addEventListener('resize', () => {
 });
 
 setupOutfit();
+renderBuildingOptions();
 document.querySelectorAll('.hotbar-slot').forEach(slot => {
     slot.addEventListener('click', () => {
         const index = Number(slot.dataset.slot);

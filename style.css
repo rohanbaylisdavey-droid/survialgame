@@ -466,6 +466,11 @@ kbd {
     cursor: pointer;
 }
 
+.menu-tab {
+    padding-right: 11px;
+    padding-left: 11px;
+}
+
 .menu-tab.selected {
     border-bottom-color: #d7dda9;
     color: #e8edc8;
@@ -590,6 +595,108 @@ kbd {
 .crafting-row div {
     display: grid;
     gap: 4px;
+}
+
+.crafting-categories {
+    display: flex;
+    gap: 6px;
+    margin: -4px 0 14px;
+    border-bottom: 1px solid rgba(225, 230, 205, 0.14);
+}
+
+.crafting-category {
+    padding: 8px 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: #bfc4b3;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.crafting-category.selected {
+    border-bottom-color: #d7dda9;
+    color: #e8edc8;
+}
+
+.crafting-category-content {
+    padding-top: 4px;
+}
+
+#building-recipes {
+    max-height: 340px;
+    overflow: auto;
+    margin-top: 14px;
+}
+
+.building-recipe-row {
+    grid-template-columns: minmax(0, 1fr) 76px;
+}
+
+.building-recipe-row button {
+    display: grid;
+    gap: 2px;
+}
+
+.building-recipe-row button span {
+    color: #bfc4b3;
+    font-size: 0.62rem;
+    font-weight: 400;
+}
+
+#build-mode-panel {
+    position: fixed;
+    z-index: 3;
+    top: 20px;
+    right: 20px;
+    width: min(320px, calc(100vw - 40px));
+    padding: 14px;
+    border: 1px solid rgba(225, 230, 205, 0.2);
+    border-radius: 4px;
+    background: rgba(13, 20, 15, 0.88);
+    color: #eef0e5;
+    font-size: 0.75rem;
+    pointer-events: none;
+}
+
+#build-mode-panel strong {
+    color: #d7dda9;
+    letter-spacing: 0.12em;
+}
+
+#build-mode-panel p {
+    margin: 8px 0;
+    color: #d3d5c6;
+    line-height: 1.45;
+}
+
+#build-mode-panel small {
+    color: #bfc4b3;
+}
+
+#build-piece-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    max-height: 190px;
+    overflow: hidden;
+    margin: 8px 0;
+}
+
+.build-piece-option {
+    overflow: hidden;
+    color: #bfc4b3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.build-piece-option.selected {
+    color: #d7dda9;
+    font-weight: 700;
+}
+
+.build-piece-option.unavailable {
+    opacity: 0.5;
 }
 
 .task-menu {
@@ -731,5 +838,20 @@ input:focus-visible {
 
     .equipment-list {
         grid-template-columns: 1fr;
+    }
+
+    .menu-tabs {
+        gap: 0;
+    }
+
+    .menu-tab {
+        padding-right: 8px;
+        padding-left: 8px;
+        font-size: 0.72rem;
+    }
+
+    #build-mode-panel {
+        top: 12px;
+        right: 12px;
     }
 }
